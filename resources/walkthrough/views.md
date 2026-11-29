@@ -14,11 +14,11 @@ Click any tab in the **tab bar** below the toolbar. The 3D graph pauses when you
 | **🏙️ City** | The same graph as a 2.5D city: a building per file, height = the metric you pick, footprint = its size, districts = its folder. Click to read, double-click to open, right-click for the Source / 3D Graph / Treemap menu, click a plate to drill in |
 | **🗺️ Treemap** | Files as nested rectangles, sized by LOC or complexity, colored by a metric. Click a directory to zoom in, use the breadcrumb to zoom out |
 | **🗑️ Matrix** | Dependency Structure Matrix (DSM) — an N×N grid where each colored cell is a dependency. Red cells with ↺ = circular dependency |
-| **🎵 Chord** | Chord diagram — ribbons show dependency flows between groups. Thicker ribbon = more dependencies |
+| **🎵 Chord** | Chord diagram — oriented ribbons show dependency flows between groups, thicker = more dependencies. The floating **🏷 Groups** panel lists every group (click to isolate, Shift+click for several), clicking a ribbon lists the file pairs behind it, **↳** drills into a directory, and the SVG/CSV exports follow the screen |
 | **📊 Metrics** | Bar charts: LOC, complexity, fan-in, fan-out broken down by language and top files |
 | **📈 Timeline** | Line chart of metric evolution over git history. Choose between LOC, file count, avg complexity, or total complexity |
 | **📋 Table** | Sortable, filterable spreadsheet of all files with their metrics, including **Cog. max** (highest function cognitive complexity) and a **Trend** sparkline column |
-| **🛡️ Risk** | Codebase health dashboard — risk score, distribution, churn × complexity matrix, complexity trends, bus factor, exportable report |
+| **🛡️ Risk** | Codebase health dashboard — risk score, distribution, churn × complexity matrix, complexity trends, bus factor, exportable report. The bar's **🔍 Query** narrows the whole dashboard to the matching files, while scores keep their repository-wide percentiles |
 | **🏛️ Architecture** | Layer rules — violations grouped by rule, Ca/Ce/instability per layer, aggregated layer cycles, unlayered files, baseline and Markdown export |
 | **🔗 Co-change** | Temporal co-change — files changing together without a direct dependency. Rows show co-changes, Jaccard, support; **Show on graph** adds virtual links |
 
