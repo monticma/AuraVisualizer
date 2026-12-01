@@ -29,6 +29,11 @@
     var $ = function(sel) { return document.querySelector(sel); };
     var tooltip = document.getElementById('tooltip');
 
+    /** Every hover bubble of this file goes through the shared module. */
+    function placeCursorTooltip(el, x, y) {
+        window.AuraHoverTip.place(el, x, y);
+    }
+
     function syncCtx() {
         if (!hooks.getGraphData) return;
         graphData = hooks.getGraphData();
@@ -771,8 +776,9 @@
                         'Language: ' + (n.language || '—') +
                         '</div>';
                     treemapTooltipEl.classList.add('visible');
-                    treemapTooltipEl.style.left = (e.clientX + 12) + 'px';
-                    treemapTooltipEl.style.top = (e.clientY + 12) + 'px';
+                    // Measured after `visible` and after the text, so the width
+                    // is the real one.
+                    placeCursorTooltip(treemapTooltipEl, e.clientX, e.clientY);
                 }
             } else {
                 treemapTooltipEl.classList.remove('visible');
@@ -1649,6 +1655,7 @@
                     escapeHtml(groupNames[si]) + ' → ' + escapeHtml(groupNames[ti]) + ': <strong>' + ribbon.dataset.flowIj + '</strong><br>' +
                     escapeHtml(groupNames[ti]) + ' → ' + escapeHtml(groupNames[si]) + ': <strong>' + ribbon.dataset.flowJi + '</strong></div>';
                 chordTooltipEl.classList.add('visible');
+                placeCursorTooltip(chordTooltipEl, e.clientX, e.clientY);
             } else if (arc) {
                 var gi = parseInt(arc.dataset.group);
                 // One implementation for hover, isolation and the panel rows:
@@ -1667,6 +1674,7 @@
                     '<div class="chord-tooltip-meta">' + groupSizes[gi] + ' files<br>' +
                     'Outgoing: ' + outFlow + ' · Incoming: ' + inFlow + '</div>';
                 chordTooltipEl.classList.add('visible');
+                placeCursorTooltip(chordTooltipEl, e.clientX, e.clientY);
             } else {
                 // Back to the sticky state: a click on the panel must survive the
                 // mouse leaving the diagram.
@@ -1702,8 +1710,7 @@
 
         svg.addEventListener('mousemove', function(e) {
             if (chordTooltipEl.classList.contains('visible')) {
-                chordTooltipEl.style.left = (e.clientX + 12) + 'px';
-                chordTooltipEl.style.top = (e.clientY + 12) + 'px';
+                placeCursorTooltip(chordTooltipEl, e.clientX, e.clientY);
             }
         });
 
@@ -1726,29 +1733,6 @@
     var tchartMetric = 'loc';
     var tchartTooltipEl = null;
     var tchartCachedSnapshots = null; // cached computed data
-
-    /**
-     * A `fixed` tooltip placed at the cursor leaves the panel as soon as the
-     * point is near an edge — and the last commits are exactly there. Flip it to
-     * the other side of the cursor when that keeps it whole, then clamp: a
-     * tooltip is only useful if it is readable where it lands.
-     */
-    function placeTchartTooltip(x, y) {
-        var el = tchartTooltipEl;
-        if (!el) return;
-        var pad = 8;
-        var gap = 14;
-        var w = el.offsetWidth || 0;
-        var h = el.offsetHeight || 0;
-        var left = x + gap;
-        var top = y + gap;
-        if (w && left + w > window.innerWidth - pad) left = x - w - gap;
-        if (h && top + h > window.innerHeight - pad) top = y - h - gap;
-        if (w) left = Math.max(pad, Math.min(left, window.innerWidth - w - pad));
-        if (h) top = Math.max(pad, Math.min(top, window.innerHeight - h - pad));
-        el.style.left = Math.round(left) + 'px';
-        el.style.top = Math.round(top) + 'px';
-    }
 
     function setupTimelineChart() {
         var metricSelect = $('#tchart-metric');
@@ -2081,7 +2065,7 @@
                 tchartTooltipEl.classList.add('visible');
                 // Measured after `visible` (display:block) and after the text is
                 // in, so the width is the real one.
-                placeTchartTooltip(e.clientX, e.clientY);
+                placeCursorTooltip(tchartTooltipEl, e.clientX, e.clientY);
             } else {
                 crosshair.style.display = 'none';
                 tchartTooltipEl.classList.remove('visible');
@@ -2090,7 +2074,7 @@
 
         svg.addEventListener('mousemove', function(e) {
             if (tchartTooltipEl.classList.contains('visible')) {
-                placeTchartTooltip(e.clientX, e.clientY);
+                placeCursorTooltip(tchartTooltipEl, e.clientX, e.clientY);
             }
         });
 
@@ -2418,6 +2402,7 @@
                     '<div class="dsm-tooltip-meta">Fan-out: ' + (n.fanOut || 0) + ' · Fan-in: ' + (n.fanIn || 0) + '<br>' +
                     'Complexity: ' + (n.complexity || 0) + ' · LOC: ' + (n.linesOfCode || 0) + '</div>';
                 dsmTooltipEl.classList.add('visible');
+                placeCursorTooltip(dsmTooltipEl, e.clientX, e.clientY);
             } else {
                 dsmTooltipEl.classList.remove('visible');
             }
@@ -2425,8 +2410,7 @@
 
         container.addEventListener('mousemove', function(e) {
             if (dsmTooltipEl.classList.contains('visible')) {
-                dsmTooltipEl.style.left = (e.clientX + 12) + 'px';
-                dsmTooltipEl.style.top = (e.clientY + 12) + 'px';
+                placeCursorTooltip(dsmTooltipEl, e.clientX, e.clientY);
             }
         });
 

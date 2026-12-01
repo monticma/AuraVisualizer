@@ -25,7 +25,7 @@
   - **The SVG and CSV exports write what the screen shows**: drilled level, min-flow threshold and isolation all apply, and a dimmed ribbon is absent from the file rather than merely faded.
 - **🛡️ The Risk dashboard answers the query.** Its bar carries the same **🔍 Query** button as the other file views: health, distribution, lists, scatter, bus factor and the exported report all narrow to the matching files — while **percentiles stay computed on the whole repository**, so no score moves because you typed a filter. An empty match says `—`, never a 100 % health.
 - **🔍 `not contains` in the query language.** Excluding by pattern no longer needs a regex: `name not contains "test"`, `path not startswith "lib"`, `path not endswith ".d.ts"` — and the SQL-ish `does not contain` is accepted too. The negations sit next to their positive forms in the palette's operator list.
-- **🐞 The Timeline tooltip stays inside the panel.** Hovering a commit near the right edge used to push the tooltip out of the webview — and the most recent commits are, by construction, the ones at that edge. It now flips to the other side of the cursor when that keeps it whole, then clamps in both axes.
+- **🐞 Tooltips stay inside the panel.** Hovering a file near the right edge of the **Treemap**, a cell of the **Matrix**, a ribbon of the **Chord**, a commit of the **Timeline**, or a node of the 3D graph at the border used to push the bubble out of the webview — and the edge is exactly where the newest data sits. One rule now serves every view: flip to the other side of the cursor when that keeps it whole, then clamp on both axes.
 
 ### Previously in 1.6.3
 

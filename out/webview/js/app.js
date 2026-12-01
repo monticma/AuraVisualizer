@@ -5204,8 +5204,9 @@
     }
 
     function positionTooltip(e) {
-        tooltip.style.left = (e.clientX + 15) + 'px';
-        tooltip.style.top = (e.clientY + 15) + 'px';
+        // Same rule as every other view: flip then clamp, so a node near the
+        // right edge of the canvas does not push its bubble out of the panel.
+        window.AuraHoverTip.place(tooltip, e.clientX, e.clientY);
     }
 
     function hideTooltip() {
