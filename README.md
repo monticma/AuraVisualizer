@@ -17,7 +17,16 @@
 
 ---
 
-## What's New in 1.6.3
+## What's New in 1.6.4
+
+- **🎵 The Chord view, rethought.** A diagram you can read *and* act on: **oriented ribbons** (each one a gradient from the source colour to the target colour), a **minimum-flow** threshold that drops the one-dependency tail, and a **🏷 Groups** panel that is a floating window of the same family as the 3D graph's palettes — dragged by its header, position remembered.
+  - **Click a ribbon** to list the concrete file pairs behind it — click focuses a file in the 3D graph, right-click opens the shared menu — and **↳ / double-click** in Directory mode drills one level deeper with a `↩` breadcrumb.
+  - **Click a row, an arc or a label to isolate a group** (sticky, unlike hover), and **Shift+click adds a second or third one** so "these three modules" is one readable picture.
+  - **The SVG and CSV exports write what the screen shows**: drilled level, min-flow threshold and isolation all apply, and a dimmed ribbon is absent from the file rather than merely faded.
+- **🛡️ The Risk dashboard answers the query.** Its bar carries the same **🔍 Query** button as the other file views: health, distribution, lists, scatter, bus factor and the exported report all narrow to the matching files — while **percentiles stay computed on the whole repository**, so no score moves because you typed a filter. An empty match says `—`, never a 100 % health.
+- **🐞 The Timeline tooltip stays inside the panel.** Hovering a commit near the right edge used to push the tooltip out of the webview — and the most recent commits are, by construction, the ones at that edge. It now flips to the other side of the cursor when that keeps it whole, then clamps in both axes.
+
+### Previously in 1.6.3
 
 - **⚠️ The resolution report — a graph that admits what it hides.** Aura now records, for every file, what it attempted, what it resolved, **how** it resolved it and **why the rest failed** — and says so in one report.
   - **Six coded reasons**, not one opaque counter: `bare-specifier` (an external dependency, outside the repository), `missing-file`, `outside-root`, `no-tsconfig` (an alias the project does not map), `unparsed-file` and `ambiguous`. A stdlib `#include <stdio.h>` is not a failure and is no longer counted as one.
@@ -48,11 +57,6 @@
   - **Absent is unknown, never zero.** A file with no coverage entry is painted **grey**, not the bottom of the ramp, and `coverage != 0` does not match it. A value generated before the file was modified is flagged **stale** in the tooltip and in the MCP answer.
   - **The mapping is never silent**: the report says how many paths were read, matched, **normalised** (absolute path, another workspace root, a Sonar component key), remapped by suffix, out of scope or unknown — and nothing is written when no path matches.
   - **Then query it**: `coverage < 80 and cognitive > 40` in the eight query views, `📥 <column>` in the heatmap selector, and an `imported_metrics` block with its source and generation date in `explain_file`. **Aura: Clear Imported Metrics** removes the file.
-- **🎵 The Chord view, rethought.** A diagram you can read *and* act on: **oriented ribbons** (each one a gradient from the source colour to the target colour), a **minimum-flow** threshold that drops the one-dependency tail, and a **🏷 Groups** panel that is a floating window of the same family as the 3D graph's palettes — dragged by its header, position remembered.
-  - **Click a ribbon** to list the concrete file pairs behind it — click focuses a file in the 3D graph, right-click opens the shared menu — and **↳ / double-click** in Directory mode drills one level deeper with a `↩` breadcrumb.
-  - **Click a row, an arc or a label to isolate a group** (sticky, unlike hover), and **Shift+click adds a second or third one** so "these three modules" is one readable picture.
-  - **The SVG and CSV exports write what the screen shows**: drilled level, min-flow threshold and isolation all apply, and a dimmed ribbon is absent from the file rather than merely faded.
-- **🛡️ The Risk dashboard answers the query.** Its bar carries the same **🔍 Query** button as the other file views: health, distribution, lists, scatter, bus factor and the exported report all narrow to the matching files — while **percentiles stay computed on the whole repository**, so no score moves because you typed a filter. An empty match says `—`, never a 100 % health.
 - **📊 One status bar, at the bottom of every object view.** Five views each invented their own counter line — `#chord-stats`, `#dsm-stats`, `#coupling-summary`, the City HUD, the graph's `#stat-*` — with five phrasings, and four views showed nothing. One line now, in two zones: what is **selected** (`path · LOC · ccx · in · out`, with ⌖ focus in the graph and ↗ open in the editor) and what the view **shows** (`⌕ query · 142 / 303 files · 21 cycles · 91 % resolved`). A count of zero is not written, an unmeasured resolution is not written as 0 %, and the selection zone only appears where the objects carry no numbers of their own — Treemap, Chord and Matrix; in the Table, the Metrics dashboard and the Risk tab the rows already say everything.
   - **The analysis stops scanning the report a coverage run writes.** `coverage/`, `.nyc_output/`, `htmlcov/` and the usual tool caches are out of scope, so producing the lcov no longer adds 109 generated HTML/JS/CSS files to the graph. `vendor/` and `target/` stay scanned: vendored code is code, and a silent skip is worse than a noisy graph.
 
