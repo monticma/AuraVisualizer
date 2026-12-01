@@ -1727,6 +1727,29 @@
     var tchartTooltipEl = null;
     var tchartCachedSnapshots = null; // cached computed data
 
+    /**
+     * A `fixed` tooltip placed at the cursor leaves the panel as soon as the
+     * point is near an edge — and the last commits are exactly there. Flip it to
+     * the other side of the cursor when that keeps it whole, then clamp: a
+     * tooltip is only useful if it is readable where it lands.
+     */
+    function placeTchartTooltip(x, y) {
+        var el = tchartTooltipEl;
+        if (!el) return;
+        var pad = 8;
+        var gap = 14;
+        var w = el.offsetWidth || 0;
+        var h = el.offsetHeight || 0;
+        var left = x + gap;
+        var top = y + gap;
+        if (w && left + w > window.innerWidth - pad) left = x - w - gap;
+        if (h && top + h > window.innerHeight - pad) top = y - h - gap;
+        if (w) left = Math.max(pad, Math.min(left, window.innerWidth - w - pad));
+        if (h) top = Math.max(pad, Math.min(top, window.innerHeight - h - pad));
+        el.style.left = Math.round(left) + 'px';
+        el.style.top = Math.round(top) + 'px';
+    }
+
     function setupTimelineChart() {
         var metricSelect = $('#tchart-metric');
         if (metricSelect) metricSelect.addEventListener('change', function() {
@@ -2056,6 +2079,9 @@
                     escapeHtml(snap.author) + ' · ' + snap.date.slice(0, 10) +
                     '</div>';
                 tchartTooltipEl.classList.add('visible');
+                // Measured after `visible` (display:block) and after the text is
+                // in, so the width is the real one.
+                placeTchartTooltip(e.clientX, e.clientY);
             } else {
                 crosshair.style.display = 'none';
                 tchartTooltipEl.classList.remove('visible');
@@ -2064,8 +2090,7 @@
 
         svg.addEventListener('mousemove', function(e) {
             if (tchartTooltipEl.classList.contains('visible')) {
-                tchartTooltipEl.style.left = (e.clientX + 12) + 'px';
-                tchartTooltipEl.style.top = (e.clientY + 12) + 'px';
+                placeTchartTooltip(e.clientX, e.clientY);
             }
         });
 
