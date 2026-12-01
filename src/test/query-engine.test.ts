@@ -116,6 +116,39 @@ describe('Aura Query Language — not in', () => {
     });
 });
 
+describe('Aura Query Language — negated text operators', () => {
+    it('not contains excludes a pattern, whatever the case', () => {
+        expect(run('path not contains "deep"')).toBe(false);
+        expect(run('path not contains "nope"')).toBe(true);
+        expect(run('path NOT CONTAINS "DEEP"')).toBe(false);
+    });
+
+    it('accepts "does not contain" as the same operator', () => {
+        expect(run('path does not contain "deep"')).toBe(false);
+        expect(run('path does not contain "nope"')).toBe(true);
+        expect(run('path DOES NOT CONTAIN "nope"')).toBe(true);
+    });
+
+    it('negates startswith and endswith too', () => {
+        expect(run('path not startswith "src"')).toBe(false);
+        expect(run('path not startswith "lib"')).toBe(true);
+        expect(run('path not endswith ".ts"')).toBe(false);
+        expect(run('path not endswith ".js"')).toBe(true);
+    });
+
+    it('composes with AND / OR / NOT and the other operators', () => {
+        expect(run('path not contains "deep" AND complexity > 20')).toBe(false);
+        expect(run('path not contains "nope" AND complexity > 20')).toBe(true);
+        expect(run('language not in ["css", "python"] AND name not contains "test"')).toBe(true);
+    });
+
+    it('advertises them to the autocomplete', () => {
+        for (const op of ['not contains', 'not startswith', 'not endswith']) {
+            expect(Q.operators).toContain(op);
+        }
+    });
+});
+
 describe('Aura Query Language — field to field', () => {
     it('compares two numeric fields of the same node', () => {
         expect(run('fanIn > fanOut')).toBe(true);

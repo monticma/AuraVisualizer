@@ -24,6 +24,7 @@
   - **Click a row, an arc or a label to isolate a group** (sticky, unlike hover), and **Shift+click adds a second or third one** so "these three modules" is one readable picture.
   - **The SVG and CSV exports write what the screen shows**: drilled level, min-flow threshold and isolation all apply, and a dimmed ribbon is absent from the file rather than merely faded.
 - **🛡️ The Risk dashboard answers the query.** Its bar carries the same **🔍 Query** button as the other file views: health, distribution, lists, scatter, bus factor and the exported report all narrow to the matching files — while **percentiles stay computed on the whole repository**, so no score moves because you typed a filter. An empty match says `—`, never a 100 % health.
+- **🔍 `not contains` in the query language.** Excluding by pattern no longer needs a regex: `name not contains "test"`, `path not startswith "lib"`, `path not endswith ".d.ts"` — and the SQL-ish `does not contain` is accepted too. The negations sit next to their positive forms in the palette's operator list.
 - **🐞 The Timeline tooltip stays inside the panel.** Hovering a commit near the right edge used to push the tooltip out of the webview — and the most recent commits are, by construction, the ones at that edge. It now flips to the other side of the cursor when that keeps it whole, then clamps in both axes.
 
 ### Previously in 1.6.3
@@ -717,7 +718,7 @@ Filter, highlight, or select files with the built-in **Aura Query Language** —
 | `archviolations` | Number of new (non-baselined) violations where the file is the source |
 | `isorphan`, `isdead`, `incycle`, `ispinned`, `dirty`, `hasnote`, `stalenote`, `isarchviolator` | Boolean flags (`dirty` = uncommitted git changes, `hasnote` = annotated file, `isarchviolator` = file imports a forbidden layer) |
 
-**Operators:** `==`, `!=`, `>`, `<`, `>=`, `<=`, `~` (regex), `!~`, `in [ ... ]`, `not in [ ... ]`, `contains`, `startswith`, `endswith`, `between … and …`, plus `AND` / `OR` / `NOT` and parentheses.
+**Operators:** `==`, `!=`, `>`, `<`, `>=`, `<=`, `~` (regex), `!~`, `in [ ... ]`, `not in [ ... ]`, `contains`, `startswith`, `endswith` — and their negations `not contains` (`does not contain` works too), `not startswith`, `not endswith` — plus `between … and …`, `AND` / `OR` / `NOT` and parentheses.
 
 **Comparing fields:** a bare identifier that names a field compares two metrics of the same file — `fanIn > fanOut`, `complexity >= cognitive`. Anything else stays a literal, so `language == typescript` is unchanged; quote it (`language == "fanIn"`) to force a literal. The string operators take a word or a quoted string: `path contains "src/"`, `name startswith test_`, `path endswith .css`.
 
@@ -734,6 +735,7 @@ Filter, highlight, or select files with the built-in **Aura Query Language** —
 - `layer == domain AND archviolations > 0` — layer-pure violations, ranked by count
 - `isarchviolator` — every file that imports a forbidden layer
 - `path ~ /src\/.*/`
+- `name not contains "test"` — everything except test files, readable without a regex (`name does not contain "test"` says the same thing)
 
 **Modes:** **Highlight** (dim non-matching files), **Filter** (hide non-matching files), **Select** (multi-select matching files). Switching modes is safe by design: leaving **Select** releases the files it had multi-selected before the next mode paints, so a Filter query never lands on a graph the previous Select left dimmed.
 

@@ -270,6 +270,19 @@
                         return { kind: 'cmp', field: name.toLowerCase(), op: opWord,
                                  rhs: parseValue(), rhsField: null, pos: t.pos };
                     }
+                    // `name does not contain "test"` — the spelling people reach
+                    // for first; same node as `not contains`, one alias only.
+                    if (opWord === 'does') {
+                        var dNot = tokens[i + 1];
+                        var dVerb = tokens[i + 2];
+                        if (dNot && dNot.type === TOK.IDENT && String(dNot.value).toLowerCase() === 'not'
+                            && dVerb && dVerb.type === TOK.IDENT
+                            && /^contains?$/.test(String(dVerb.value).toLowerCase())) {
+                            i += 3;
+                            return { kind: 'cmp', field: name.toLowerCase(), op: 'notcontains',
+                                     rhs: parseValue(), rhsField: null, pos: t.pos };
+                        }
+                    }
                     if (opWord === 'between') {
                         i++;
                         var lo = parseValue();
@@ -286,6 +299,17 @@
                         var negList = parseValue();
                         if (!Array.isArray(negList)) throw qerr('"not in" expects a list "[...]"', t.pos);
                         return { kind: 'cmp', field: name.toLowerCase(), op: 'notin', rhs: negList, pos: t.pos };
+                    }
+                    // `not contains` / `not startswith` / `not endswith`: the
+                    // negation the text operators were missing — excluding by
+                    // pattern used to require a regex.
+                    if (opWord === 'not' && nextTok && nextTok.type === TOK.IDENT) {
+                        var negWord = String(nextTok.value).toLowerCase();
+                        if (negWord === 'contains' || negWord === 'startswith' || negWord === 'endswith') {
+                            i += 2;
+                            return { kind: 'cmp', field: name.toLowerCase(), op: 'not' + negWord,
+                                     rhs: parseValue(), rhsField: null, pos: t.pos };
+                        }
                     }
                 }
                 if (peek().type === TOK.IDENT && peek().value === 'IN') {
@@ -382,12 +406,15 @@
                     }
                     return ast.op === 'notin';
                 }
-                if (ast.op === 'contains' || ast.op === 'startswith' || ast.op === 'endswith') {
+                if (ast.op === 'contains' || ast.op === 'startswith' || ast.op === 'endswith'
+                    || ast.op === 'notcontains' || ast.op === 'notstartswith' || ast.op === 'notendswith') {
                     var hay = String(lhs == null ? '' : lhs).toLowerCase();
                     var needle = String(rhsVal == null ? '' : rhsVal).toLowerCase();
-                    if (ast.op === 'contains') return hay.indexOf(needle) !== -1;
-                    if (ast.op === 'startswith') return hay.indexOf(needle) === 0;
-                    return needle === '' || hay.slice(-needle.length) === needle;
+                    var hit;
+                    if (ast.op === 'contains' || ast.op === 'notcontains') hit = hay.indexOf(needle) !== -1;
+                    else if (ast.op === 'startswith' || ast.op === 'notstartswith') hit = hay.indexOf(needle) === 0;
+                    else hit = needle === '' || hay.slice(-needle.length) === needle;
+                    return ast.op.charAt(0) === 'n' ? !hit : hit;
                 }
                 if (ast.op === '~' || ast.op === '!~') {
                     var re = (rhsVal instanceof RegExp) ? rhsVal : new RegExp(String(rhsVal));
@@ -486,6 +513,7 @@
         resetMetricColumns: resetMetricColumns,
         metricColumns: function () { return Object.keys(IMPORTED_FIELDS); },
         operators: ['==', '!=', '>=', '<=', '>', '<', '~', '!~', 'in', 'not in',
-                    'contains', 'startswith', 'endswith', 'between']
+                    'contains', 'not contains', 'startswith', 'not startswith',
+                    'endswith', 'not endswith', 'between']
     };
 })();
