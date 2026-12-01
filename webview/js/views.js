@@ -29,10 +29,33 @@
     var $ = function(sel) { return document.querySelector(sel); };
     var tooltip = document.getElementById('tooltip');
 
-    /** Every hover bubble of this file goes through the shared module. */
+    /**
+     * Placement of a `fixed` bubble that follows the cursor. Near an edge the
+     * raw `(clientX + 12, clientY + 12)` leaves the panel — and the edge is
+     * where the newest cells, commits and ribbons live. Flip to the other side
+     * of the pointer when that keeps the bubble whole, then clamp on both axes.
+     *
+     * This lives here, not in a script of its own: a separately loaded helper
+     * could be missing while these files were already the new ones (a webview
+     * reloaded without the extension host), and every bubble would then stay
+     * unpositioned — i.e. invisible. `views.js` loads before `app.js`, which
+     * consumes it through the same name.
+     */
     function placeCursorTooltip(el, x, y) {
-        window.AuraHoverTip.place(el, x, y);
+        if (!el) return;
+        var PAD = 8, GAP = 14;
+        var w = el.offsetWidth || 0;
+        var h = el.offsetHeight || 0;
+        var left = x + GAP;
+        var top = y + GAP;
+        if (left + w > window.innerWidth - PAD) left = x - w - GAP;
+        if (top + h > window.innerHeight - PAD) top = y - h - GAP;
+        left = Math.max(PAD, Math.min(left, window.innerWidth - w - PAD));
+        top = Math.max(PAD, Math.min(top, window.innerHeight - h - PAD));
+        el.style.left = Math.round(left) + 'px';
+        el.style.top = Math.round(top) + 'px';
     }
+    window.AuraHoverTip = { place: placeCursorTooltip };
 
     function syncCtx() {
         if (!hooks.getGraphData) return;

@@ -1436,9 +1436,6 @@ export class WebviewProvider {
         const exportMenuUri = webview.asWebviewUri(
             vscode.Uri.joinPath(this.extensionUri, webviewPath, 'js', 'export-menu.js')
         );
-        const hoverTipUri = webview.asWebviewUri(
-            vscode.Uri.joinPath(this.extensionUri, webviewPath, 'js', 'hover-tip.js')
-        );
         const spritesUri = webview.asWebviewUri(
             vscode.Uri.joinPath(this.extensionUri, webviewPath, 'js', 'sprites.js')
         );
@@ -3110,9 +3107,6 @@ export class WebviewProvider {
 
     <!-- Libraries: THREE must load before 3d-force-graph (it checks window.THREE) -->
     <script nonce="${nonce}">window.AURA_CONFIG = ${auraConfig};</script>
-    <!-- One placement rule for every cursor-following tooltip: loaded first
-         so the views and the graph can never drift apart on it. -->
-    <script nonce="${nonce}" src="${hoverTipUri}"></script>
     <script nonce="${nonce}" src="${threeUri}"></script>
     <script nonce="${nonce}" src="${forceGraphUri}"></script>
     <!-- App Logic -->
