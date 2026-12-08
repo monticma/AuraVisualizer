@@ -13,6 +13,9 @@ import net from 'net';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+    adbFailureMessage,
+    adbOpenArgs,
+    adbOpenCommand,
     hasVrDependencies,
     missingDatabaseMessage,
     missingDependenciesMessage,
@@ -187,10 +190,33 @@ export class VrServer {
             this.panel.webview.onDidReceiveMessage((message: unknown) => {
                 const type = (message as { type?: string } | undefined)?.type;
                 if (type === 'copy' && this.urls[0]) void vscode.env.clipboard.writeText(this.urls[0]);
+                if (type === 'adb' && this.urls[0]) this.openOnHeadset(this.urls[0]);
             });
         }
         this.renderPanel();
         this.panel.reveal(vscode.ViewColumn.Beside, true);
+    }
+
+    /**
+     * Opens the address in Quest Browser from here. The headset is an Android
+     * device with dev mode on: one `adb am start` and the page is up, no
+     * virtual keyboard, no scanner Quest Browser does not have.
+     */
+    private openOnHeadset(url: string): void {
+        this.channel?.appendLine(`adb: ${adbOpenCommand(url)}`);
+        const child = spawn('adb', adbOpenArgs(url), { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        child.stderr?.on('data', (chunk) => (stderr += String(chunk)));
+        child.on('error', (error) => void vscode.window.showErrorMessage(adbFailureMessage(String(error))));
+        child.on('close', (code) => {
+            if (code === 0) {
+                void vscode.window.showInformationMessage(
+                    "Adresse envoyée au casque : elle s'ouvre dans Quest Browser.",
+                );
+            } else {
+                void vscode.window.showErrorMessage(adbFailureMessage(stderr));
+            }
+        });
     }
 
     private renderPanel(): void {

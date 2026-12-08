@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { join } from 'path';
 import {
+    adbFailureMessage,
+    adbOpenArgs,
+    adbOpenCommand,
     hasVrDependencies,
     missingDatabaseMessage,
     missingDependenciesMessage,
@@ -128,5 +131,47 @@ describe('VR launcher — messages that say what to do', () => {
         const message = missingVrRootMessage('/ext/vr');
         expect(message).toContain('/ext/vr');
         expect(message).toContain('auraVisualizer.vrServerPath');
+    });
+});
+
+describe('VR launcher — opening the headset with adb', () => {
+    const URL = 'https://192.168.1.191:8443';
+
+    it('builds the am start that opens Quest Browser', () => {
+        expect(adbOpenArgs(URL)).toEqual([
+            'shell',
+            'am',
+            'start',
+            '-a',
+            'android.intent.action.VIEW',
+            '-d',
+            URL,
+        ]);
+    });
+
+    it('shows the same command as the user would type it', () => {
+        expect(adbOpenCommand(URL)).toBe(
+            'adb shell am start -a android.intent.action.VIEW -d https://192.168.1.191:8443',
+        );
+    });
+
+    it('translates "no device" into something actionable', () => {
+        const message = adbFailureMessage('adb: no devices/emulators found');
+        expect(message).toContain('Aucun casque');
+        expect(message).toContain('débogage USB');
+    });
+
+    it('translates a missing adb', () => {
+        expect(adbFailureMessage('spawn adb ENOENT')).toContain('introuvable');
+    });
+
+    it('does not blame the cable when the headset answered', () => {
+        // "Activity not found" comes *from* the device: it is plugged in.
+        expect(adbFailureMessage('Error: Activity not found.')).toBe('Error: Activity not found.');
+        expect(adbFailureMessage('error: device unauthorized')).toContain('Aucun casque');
+    });
+
+    it('passes any other failure through, trimmed', () => {
+        expect(adbFailureMessage('  error: closed  ')).toBe('error: closed');
     });
 });

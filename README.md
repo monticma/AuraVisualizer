@@ -883,7 +883,7 @@ You can also open the visualizer from the **Aura** icon in the Activity Bar or v
 | Aura: Run Gate | — | Per-file budgets, global counts and architecture rules → pass/fail verdict, non-zero exit |
 | Aura: Import Metrics (coverage, lint, Sonar) | — | Attach an external column (lcov, Istanbul, ESLint JSON, CSV/JSON) to the graph |
 | Aura: Clear Imported Metrics | — | Remove `.aura/metrics.json` — the columns disappear from every surface |
-| Aura: Start VR Server | — | Serves **this workspace's** `.aura/graph.db` to a Quest browser over HTTPS, then opens the **Aura VR** panel with a **QR code** of the LAN address — scan it from the headset |
+| Aura: Start VR Server | — | Serves **this workspace's** `.aura/graph.db` to a Quest headset over HTTPS, then opens the **Aura VR** panel: the LAN address, a **« Ouvrir dans le casque (adb) »** button, and a QR code (for a phone — Quest Browser has no reader) |
 | Aura: Stop VR Server | — | Stops the VR server started from this window |
 
 ## Keyboard Shortcuts (in graph)

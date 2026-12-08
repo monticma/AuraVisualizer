@@ -24,13 +24,27 @@ describe('VR panel — what the user sees', () => {
     const html = (model: Partial<Parameters<typeof vrPanelHtml>[0]>, svg: string | null = null) =>
         vrPanelHtml({ url: URL, port: 8443, addresses: [URL], ...model }, svg, 'nonce-1');
 
-    it('shows the address, the code and the three steps once ready', () => {
+    it('leads with the address and the steps once ready', () => {
         const page = html({}, qrSvg(URL));
         expect(page).toContain('<svg');
         expect(page).toContain(URL);
         expect(page).toMatch(/Quest Browser/);
-        expect(page).toMatch(/certificate warning/);
+        expect(page).toMatch(/certificat/);
         expect(page).toMatch(/ENTER VR/);
+    });
+
+    it('offers the adb command that actually opens the headset', () => {
+        const page = html({}, qrSvg(URL));
+        expect(page).toContain('Ouvrir dans le casque (adb)');
+        expect(page).toContain(
+            `adb shell am start -a android.intent.action.VIEW -d ${URL}`,
+        );
+        expect(page).toContain('id="open"');
+    });
+
+    it('says the truth about scanning: no reader in Quest Browser', () => {
+        const page = html({}, qrSvg(URL));
+        expect(page).toMatch(/n&#39;a pas de lecteur de QR|n'a pas de lecteur de QR/);
     });
 
     it('says the server is not ready instead of showing an empty box', () => {
@@ -41,10 +55,11 @@ describe('VR panel — what the user sees', () => {
         expect(page).not.toContain('<svg');
     });
 
-    it('lists the other LAN addresses but not the one in the code', () => {
+    it('lists the other LAN addresses, but not the one already shown', () => {
         const page = html({ addresses: [URL, 'https://10.0.0.5:8443'] }, qrSvg(URL));
-        expect(page).toContain('https://10.0.0.5:8443');
-        expect(page.match(new RegExp(URL, 'g'))?.length).toBe(1);
+        const alt = page.slice(page.indexOf('Aussi joignable'));
+        expect(alt).toContain('https://10.0.0.5:8443');
+        expect(alt.slice(0, alt.indexOf('</p>'))).not.toContain(URL);
     });
 
     it('shows a start failure in plain text', () => {
@@ -55,6 +70,7 @@ describe('VR panel — what the user sees', () => {
     it('escapes what it prints', () => {
         const page = html({ url: 'https://x/?a=1&b=2', addresses: [], failure: '<script>alert(1)</script>' });
         expect(page).toContain('a=1&amp;b=2');
+        expect(page).not.toContain('-d https://x/?a=1&b=2<');
         expect(page).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
         expect(page).not.toContain('<script>alert(1)</script>');
     });

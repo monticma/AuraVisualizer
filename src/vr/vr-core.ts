@@ -66,6 +66,36 @@ export function serveEnv(
     };
 }
 
+/**
+ * `adb shell am start -a android.intent.action.VIEW -d <url>` opens the address
+ * in Quest Browser from the desktop. It is the one reliable way in: Quest
+ * Browser has no QR reader, and typing an IP on a virtual keyboard is what
+ * people give up on.
+ */
+export function adbOpenArgs(url: string): string[] {
+    return ['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url];
+}
+
+/** The same command, as the user would type it. */
+export function adbOpenCommand(url: string): string {
+    return `adb ${adbOpenArgs(url).join(' ')}`;
+}
+
+/** What `adb` says when nothing is plugged in — worth translating. */
+export function adbFailureMessage(stderr: string): string {
+    if (/no devices|no emulators|device offline|unauthorized/i.test(stderr)) {
+        return (
+            'Aucun casque sur adb.\n' +
+            'Branchez le Quest en USB, acceptez « Autoriser le débogage USB » ' +
+            '(⚙️ Paramètres → Système → Développeur), puis réessayez.'
+        );
+    }
+    if (/command not found|ENOENT|spawn adb/i.test(stderr)) {
+        return 'adb est introuvable : installez les Android platform-tools, ou tapez l\'adresse à la main.';
+    }
+    return stderr.trim() || 'adb a échoué.';
+}
+
 /** What the server's own banner told us. */
 export interface ServeBanner {
     /** `https://192.168.1.42:8443 …` — the addresses to type in the headset. */
