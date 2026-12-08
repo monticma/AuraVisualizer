@@ -104,6 +104,23 @@ export function parseServeOutput(chunk: string): ServeBanner {
 }
 
 /**
+ * `serve.mjs` runs the server through `tsx`, so a checkout without
+ * `npm install` fails with MODULE_NOT_FOUND three lines into the start. This is
+ * the exact file it needs — checking it is cheaper than parsing that stack.
+ */
+export function hasVrDependencies(root: string, exists: (candidate: string) => boolean): boolean {
+    return exists(join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs'));
+}
+
+/** The message shown when `vr/node_modules` is missing, with the fix. */
+export function missingDependenciesMessage(root: string): string {
+    return (
+        `AuraVR n'a pas ses dépendances : ${join(root, 'node_modules')} est absent.\n` +
+        '« Installer maintenant » lance « npm install » dans ce dossier (une fois).'
+    );
+}
+
+/**
  * The message shown when the database is missing: it names the file and the
  * command that writes it, rather than "VR server failed".
  */

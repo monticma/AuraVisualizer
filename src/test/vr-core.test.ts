@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { join } from 'path';
 import {
+    hasVrDependencies,
     missingDatabaseMessage,
+    missingDependenciesMessage,
     missingVrRootMessage,
     parseServeOutput,
     pickVrRoot,
@@ -96,6 +99,20 @@ describe('VR launcher — reading the banner', () => {
     it('ignores lines that say nothing', () => {
         const banner = parseServeOutput('  ✓ openssl 3.0.13 (certificat à générer)\n');
         expect(banner).toEqual({ headset: [], local: null, failure: null });
+    });
+});
+
+describe('VR launcher — dependencies', () => {
+    it('looks for the file serve.mjs actually runs', () => {
+        const tsx = join('/ext/vr', 'node_modules', 'tsx', 'dist', 'cli.mjs');
+        expect(hasVrDependencies('/ext/vr', (candidate) => candidate === tsx)).toBe(true);
+        expect(hasVrDependencies('/ext/vr', () => false)).toBe(false);
+    });
+
+    it('names the missing folder and the command that fills it', () => {
+        const message = missingDependenciesMessage('/ext/vr');
+        expect(message).toContain(join('/ext/vr', 'node_modules'));
+        expect(message).toContain('npm install');
     });
 });
 

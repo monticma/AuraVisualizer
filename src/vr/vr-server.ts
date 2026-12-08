@@ -13,7 +13,9 @@ import net from 'net';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
+    hasVrDependencies,
     missingDatabaseMessage,
+    missingDependenciesMessage,
     missingVrRootMessage,
     parseServeOutput,
     pickVrRoot,
@@ -81,6 +83,9 @@ export class VrServer {
             return;
         }
 
+        this.channel ??= vscode.window.createOutputChannel(CHANNEL_NAME);
+        if (!(await this.ensureDependencies(vrRoot.root))) return;
+
         const workspace = vscode.workspace.workspaceFolders?.[0];
         if (!workspace) {
             void vscode.window.showErrorMessage('Ouvrez un dossier avant de lancer AuraVR.');
@@ -114,7 +119,6 @@ export class VrServer {
         }
 
         const production = existsSync(path.join(vrRoot.root, 'dist', 'index.html'));
-        this.channel ??= vscode.window.createOutputChannel(CHANNEL_NAME);
         this.channel.appendLine(`\n$ node ${serveArgs(vrRoot.root, { dbPath, port, production }).join(' ')}`);
         this.channel.appendLine(`  base    ${dbPath}`);
         const origin = vrRoot.source === 'setting' ? 'réglage' : "dépôt de l'extension";
@@ -179,6 +183,57 @@ export class VrServer {
         this.stop();
         this.channel?.dispose();
         this.channel = undefined;
+    }
+
+    /**
+     * `npm install` once, in a cancellable notification, then the start goes on
+     * by itself: a missing `node_modules` is a first-run state, not an error to
+     * hand back to the user.
+     */
+    private async ensureDependencies(root: string): Promise<boolean> {
+        if (hasVrDependencies(root, existsSync)) return true;
+
+        const pick = await vscode.window.showErrorMessage(
+            missingDependenciesMessage(root),
+            'Installer maintenant',
+        );
+        if (pick !== 'Installer maintenant') return false;
+
+        this.channel?.show(true);
+        const installed = await vscode.window.withProgress(
+            {
+                location: vscode.ProgressLocation.Notification,
+                title: 'AuraVR — npm install…',
+                cancellable: true,
+            },
+            (_progress, token) =>
+                new Promise<boolean>((resolve) => {
+                    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+                    const child = spawn(npm, ['install', '--no-audit', '--no-fund'], {
+                        cwd: root,
+                        stdio: ['ignore', 'pipe', 'pipe'],
+                    });
+                    token.onCancellationRequested(() => child.kill('SIGTERM'));
+                    child.stdout?.on('data', (data: Buffer) => this.channel?.append(String(data)));
+                    child.stderr?.on('data', (data: Buffer) => this.channel?.append(String(data)));
+                    child.on('error', (error) => {
+                        this.channel?.appendLine(`npm: ${error.message}`);
+                        resolve(false);
+                    });
+                    child.on('exit', (code) => resolve(code === 0 && hasVrDependencies(root, existsSync)));
+                }),
+        );
+
+        if (!installed) {
+            void vscode.window
+                .showErrorMessage("L'installation a échoué — voir la sortie « Aura VR ».", 'Voir la sortie')
+                .then((answer) => {
+                    if (answer === 'Voir la sortie') this.channel?.show(true);
+                });
+            return false;
+        }
+        this.channel?.appendLine('npm install: terminé');
+        return true;
     }
 
     private async firstFreePort(start: number): Promise<number | null> {
