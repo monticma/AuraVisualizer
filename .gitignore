@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.auravr/
+*.log
+.playwright-mcp/
