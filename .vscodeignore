@@ -7,6 +7,7 @@ coverage/
 htmlcov/
 package-lock.json
 src/
+vr/
 webview/
 webview-vendor/
 tsconfig.json
