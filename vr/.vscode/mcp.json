@@ -1,0 +1,13 @@
+{
+    "servers": {
+        "aura": {
+            "command": "node",
+            "args": [
+                "/home/max/.vscode/extensions/monticma-aura.aura-visualizer-3d-1.6.3/out/mcp-server.js"
+            ],
+            "env": {
+                "AURA_DB_PATH": "/home/max/Data/devl/Tools/AuraVR/.aura/graph.db"
+            }
+        }
+    }
+}
