@@ -883,6 +883,8 @@ You can also open the visualizer from the **Aura** icon in the Activity Bar or v
 | Aura: Run Gate | — | Per-file budgets, global counts and architecture rules → pass/fail verdict, non-zero exit |
 | Aura: Import Metrics (coverage, lint, Sonar) | — | Attach an external column (lcov, Istanbul, ESLint JSON, CSV/JSON) to the graph |
 | Aura: Clear Imported Metrics | — | Remove `.aura/metrics.json` — the columns disappear from every surface |
+| Aura: Start VR Server | — | Serves **this workspace's** `.aura/graph.db` to a Quest browser over HTTPS and shows the LAN address to type in the headset |
+| Aura: Stop VR Server | — | Stops the VR server started from this window |
 
 ## Keyboard Shortcuts (in graph)
 
@@ -1008,6 +1010,8 @@ All settings live under `auraVisualizer.*` — the most common ones are also edi
 | `auraVisualizer.linkStyle` | `"straight"` | Edge style in the 3D graph (`straight` / `curved`) |
 | `auraVisualizer.linkCurvature` | `0.25` | Curvature amount when `linkStyle` is `curved` (0–1) |
 | `auraVisualizer.selectedNodeEffect` | `"glow"` | Selected-node highlight — `glow` halo or `bloom` post-processing |
+| `auraVisualizer.vrPort` | `8443` | Port the AuraVR server listens on; the next free one is tried when it is busy |
+| `auraVisualizer.vrServerPath` | `""` | Folder holding AuraVR's `scripts/serve.mjs` — empty = the `vr/` folder next to the extension |
 | `auraVisualizer.bloomStrength` / `bloomRadius` / `bloomThreshold` | `1.2` / `0.6` / `0.0` | Bloom tuning when `selectedNodeEffect` is `bloom` |
 
 ---

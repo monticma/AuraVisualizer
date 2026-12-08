@@ -468,6 +468,16 @@
         "command": "auraVisualizer.findSymbol",
         "title": "Aura: Find Symbol…",
         "icon": "$(symbol-function)"
+      },
+      {
+        "command": "auraVisualizer.startVrServer",
+        "title": "Aura: Start VR Server",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "auraVisualizer.stopVrServer",
+        "title": "Aura: Stop VR Server",
+        "icon": "$(debug-stop)"
       }
     ],
     "viewsContainers": {
@@ -840,6 +850,18 @@
               "expr"
             ]
           }
+        },
+        "auraVisualizer.vrPort": {
+          "type": "number",
+          "default": 8443,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Port the AuraVR server listens on. If it is busy, the next free port is tried (up to 9 later)."
+        },
+        "auraVisualizer.vrServerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Folder containing AuraVR's scripts/serve.mjs. Leave empty to use the vr/ folder shipped next to the extension."
         }
       }
     },

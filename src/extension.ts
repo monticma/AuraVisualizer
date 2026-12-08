@@ -41,6 +41,7 @@ import {
     type DirtyHotspot,
 } from './risk/statusbar-core';
 import { GraphDB } from './graph-db';
+import { VrServer } from './vr/vr-server';
 import { registerAuraLmTools } from './lm-tools';
 import { registerAuraChatParticipant } from './chat/participant';
 import { registerNavigationCommands } from './commands/navigation';
@@ -109,6 +110,8 @@ let codeLensProvider: AuraCodeLensProvider | undefined;
 let hoverProvider: AuraHoverProvider | undefined;
 let cachedFiles: FileInfo[] = [];
 let historyWorker: Worker | undefined;
+/** The AuraVR server, when the user started one for this window. */
+let vrServer: VrServer | undefined;
 let commitIndex: CommitIndex | undefined;
 let cachedDeltas: CommitDelta[] = [];
 let fileWatcher: vscode.FileSystemWatcher | undefined;
@@ -518,6 +521,12 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('auraVisualizer.exportMetrics', () => exportMetrics()),
         vscode.commands.registerCommand('auraVisualizer.exportResolutionReport', () => exportResolutionReport()),
         vscode.commands.registerCommand('auraVisualizer.runGate', () => runGateCommand(context)),
+        vscode.commands.registerCommand('auraVisualizer.startVrServer', async () => {
+            // One server per window: it reads THIS workspace's database.
+            vrServer ??= new VrServer(context.extensionUri);
+            await vrServer.start();
+        }),
+        vscode.commands.registerCommand('auraVisualizer.stopVrServer', () => vrServer?.stop()),
         vscode.commands.registerCommand('auraVisualizer.importMetrics', () => runImportMetricsCommand()),
         vscode.commands.registerCommand('auraVisualizer.clearImportedMetrics', () => runClearImportedMetricsCommand()),
         // The argument is the view's payload (`{format, nodes, links}`). It must
@@ -2954,5 +2963,9 @@ export function deactivate(): void {
     if (graphDb) {
         graphDb.close();
         graphDb = undefined;
+    }
+    if (vrServer) {
+        vrServer.dispose();
+        vrServer = undefined;
     }
 }
