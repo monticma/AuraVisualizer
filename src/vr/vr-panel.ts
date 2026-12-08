@@ -1,9 +1,9 @@
 /**
- * qr-panel.ts — the HTML of the "Aura VR" panel.
+ * vr-panel.ts — the HTML of the "Aura VR" panel.
  *
- * Quest Browser has no QR reader, so the code is not the way in: the panel
- * leads with the address and an `adb` button that opens it from the desktop,
- * and shows the QR below, useful only from a phone or a scanner app.
+ * The panel carries what actually gets you into the headset: the address, an
+ * `adb` button that opens it from the desktop, and the steps. There was a QR
+ * code here; Quest Browser has no reader, so it only ever looked useful.
  *
  * Pure on purpose: this is the one surface a user reads while wearing a
  * headset, so its content is worth a test — the URL escaped, the steps
@@ -13,7 +13,7 @@
 import { adbOpenCommand } from './vr-core';
 
 export interface VrPanelModel {
-    /** The address to type or scan; null while the server is not ready. */
+    /** The address to type; null while the server is not ready. */
     url: string | null;
     port: number;
     /** Every LAN address reported by the server, when there are several. */
@@ -31,7 +31,7 @@ function escapeHtml(value: string): string {
 }
 
 /** The whole document, ready for `webview.html`. */
-export function vrPanelHtml(model: VrPanelModel, svg: string | null, nonce: string): string {
+export function vrPanelHtml(model: VrPanelModel, nonce: string): string {
     const url = model.url ? escapeHtml(model.url) : '';
     const others = model.addresses.filter((address) => address !== model.url);
 
@@ -50,14 +50,11 @@ export function vrPanelHtml(model: VrPanelModel, svg: string | null, nonce: stri
             </ol>
             ${others.length ? `<p class="alt">Aussi joignable à ${others.map((a) => `<code>${escapeHtml(a)}</code>`).join(' · ')}</p>` : ''}
             <p class="alt">
-                Quest Browser n'a pas de lecteur de QR : le code ci-dessous ne sert que depuis un
-                téléphone, ou une app de scan installée dans le casque. Sans câble, tapez l'adresse
-                une fois — l'historique du navigateur s'en souvient.
-            </p>
-            <div class="qr">${svg ?? ''}</div>`
+                Sans câble, tapez l'adresse une fois dans Quest Browser — l'historique s'en souvient.
+            </p>`
         : `
             <p class="empty">Le serveur VR n'est pas encore prêt.</p>
-            <p class="alt">Lancez <strong>Aura: Start VR Server</strong> : l'adresse et le QR code apparaîtront ici.</p>`;
+            <p class="alt">Lancez <strong>Aura: Start VR Server</strong> : l'adresse apparaîtra ici.</p>`;
 
     const failure = model.failure
         ? `<p class="failure">${escapeHtml(model.failure)}</p>`
@@ -79,7 +76,6 @@ export function vrPanelHtml(model: VrPanelModel, svg: string | null, nonce: stri
         display: flex; flex-direction: column; align-items: center; gap: 14px;
     }
     h1 { font-size: 16px; font-weight: 600; margin: 0; letter-spacing: .02em; }
-    .qr { background: #fff; padding: 10px; border-radius: 10px; line-height: 0; opacity: .9; }
     .actions { display: flex; gap: 8px; align-items: center; }
     .cmd {
         margin: 0; padding: 6px 9px; font-size: 11px; line-height: 1.5; max-width: 100%;

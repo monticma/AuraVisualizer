@@ -125,7 +125,7 @@ Files outside the workspace or outside the analyzed graph are skipped, and Aura 
 | **Aura: Focus File in Graph…** | Fuzzy picker over analyzed files → focuses the node and opens its detail panel |
 | **Aura: Apply Saved Query…** | Replays a query saved from the query palette, in the mode you are currently in |
 | **Aura: Add Warp Here** | Names a warp on the current camera pose |
-| **Aura: Start VR Server** | Serves this workspace's `.aura/graph.db` to a Quest headset over HTTPS and opens the **Aura VR** panel: the LAN address, an **« Ouvrir dans le casque (adb) »** button, and a QR code for a phone (Quest Browser has no reader) |
+| **Aura: Start VR Server** | Serves this workspace's `.aura/graph.db` to a Quest headset over HTTPS and opens the **Aura VR** panel: the LAN address, the steps, and an **« Ouvrir dans le casque (adb) »** button that opens it in Quest Browser from the desktop |
 | **Aura: Stop VR Server** | Stops the VR server started from this window |
 
 ### Status bar

@@ -25,8 +25,7 @@ import {
     serveArgs,
     serveEnv,
 } from './vr-core';
-import { qrSvg } from './qr';
-import { vrPanelHtml } from './qr-panel';
+import { vrPanelHtml } from './vr-panel';
 
 const CHANNEL_NAME = 'Aura VR';
 const PORT_TRIES = 10;
@@ -69,10 +68,10 @@ export class VrServer {
             const running = this.urls[0];
             const pick = await vscode.window.showInformationMessage(
                 `Le serveur VR tourne déjà sur le port ${this.port}.`,
-                ...(running ? ['Afficher le QR', 'Copier l\'URL'] : []),
+                ...(running ? ['Afficher le panneau', 'Copier l\'URL'] : []),
                 'Arrêter',
             );
-            if (pick === 'Afficher le QR') this.showQr();
+            if (pick === 'Afficher le panneau') this.showPanel();
             else if (pick === 'Copier l\'URL' && running) await vscode.env.clipboard.writeText(running);
             else if (pick === 'Arrêter') this.stop();
             return;
@@ -173,10 +172,10 @@ export class VrServer {
     }
 
     /**
-     * The panel the user scans from: one instance, reused. It also works before
-     * the server is ready (it then says so), so opening it never lies.
+     * The panel that carries the address: one instance, reused. It also works
+     * before the server is ready (it then says so), so opening it never lies.
      */
-    showQr(): void {
+    showPanel(): void {
         if (!this.panel) {
             this.panel = vscode.window.createWebviewPanel(
                 'auraVrPanel',
@@ -225,7 +224,6 @@ export class VrServer {
         const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
         this.panel.webview.html = vrPanelHtml(
             { url, port: this.port, addresses: this.urls, failure: this.failure },
-            url ? qrSvg(url) : null,
             nonce,
         );
     }
@@ -327,19 +325,19 @@ export class VrServer {
         this.failure = null;
 
         const headset = this.urls[0];
-        // The code on screen IS the way in: open it once, not on every banner.
+        // Open the panel once, not on every banner: the address stays put.
         const firstReady = !this.panel;
         this.renderPanel();
-        if (firstReady) this.showQr();
+        if (firstReady) this.showPanel();
         void vscode.window
             .showInformationMessage(
-                `AuraVR écoute sur ${headset} — scanner le QR code (À propos : accepter le certificat une fois).`,
-                'Afficher le QR',
+                `AuraVR écoute sur ${headset} — ouvrez-le dans Quest Browser (À propos : accepter le certificat une fois).`,
+                'Afficher le panneau',
                 'Copier l\'URL',
                 'Arrêter',
             )
             .then(async (pick) => {
-                if (pick === 'Afficher le QR') this.showQr();
+                if (pick === 'Afficher le panneau') this.showPanel();
                 else if (pick === 'Copier l\'URL') await vscode.env.clipboard.writeText(headset);
                 else if (pick === 'Arrêter') this.stop();
             });
