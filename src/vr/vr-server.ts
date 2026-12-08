@@ -22,6 +22,8 @@ import {
     serveArgs,
     serveEnv,
 } from './vr-core';
+import { qrSvg } from './qr';
+import { vrPanelHtml } from './qr-panel';
 
 const CHANNEL_NAME = 'Aura VR';
 const PORT_TRIES = 10;
@@ -43,8 +45,11 @@ function portFree(port: number): Promise<boolean> {
 export class VrServer {
     private child: ChildProcess | undefined;
     private channel: vscode.OutputChannel | undefined;
+    private panel: vscode.WebviewPanel | undefined;
     private urls: string[] = [];
     private port = 0;
+    /** Why the last start failed, when it did — the panel shows it. */
+    private failure: string | null = null;
 
     constructor(private readonly extensionUri: vscode.Uri) {}
 
@@ -61,11 +66,11 @@ export class VrServer {
             const running = this.urls[0];
             const pick = await vscode.window.showInformationMessage(
                 `Le serveur VR tourne déjà sur le port ${this.port}.`,
-                ...(running ? ['Copier l\'URL', 'Ouvrir'] : []),
+                ...(running ? ['Afficher le QR', 'Copier l\'URL'] : []),
                 'Arrêter',
             );
-            if (pick === 'Copier l\'URL' && running) await vscode.env.clipboard.writeText(running);
-            else if (pick === 'Ouvrir' && running) await vscode.env.openExternal(vscode.Uri.parse(running));
+            if (pick === 'Afficher le QR') this.showQr();
+            else if (pick === 'Copier l\'URL' && running) await vscode.env.clipboard.writeText(running);
             else if (pick === 'Arrêter') this.stop();
             return;
         }
@@ -164,6 +169,41 @@ export class VrServer {
         });
     }
 
+    /**
+     * The panel the user scans from: one instance, reused. It also works before
+     * the server is ready (it then says so), so opening it never lies.
+     */
+    showQr(): void {
+        if (!this.panel) {
+            this.panel = vscode.window.createWebviewPanel(
+                'auraVrPanel',
+                'Aura VR',
+                vscode.ViewColumn.Beside,
+                { enableScripts: true, retainContextWhenHidden: true },
+            );
+            this.panel.onDidDispose(() => {
+                this.panel = undefined;
+            });
+            this.panel.webview.onDidReceiveMessage((message: unknown) => {
+                const type = (message as { type?: string } | undefined)?.type;
+                if (type === 'copy' && this.urls[0]) void vscode.env.clipboard.writeText(this.urls[0]);
+            });
+        }
+        this.renderPanel();
+        this.panel.reveal(vscode.ViewColumn.Beside, true);
+    }
+
+    private renderPanel(): void {
+        if (!this.panel) return;
+        const url = this.urls[0] ?? null;
+        const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        this.panel.webview.html = vrPanelHtml(
+            { url, port: this.port, addresses: this.urls, failure: this.failure },
+            url ? qrSvg(url) : null,
+            nonce,
+        );
+    }
+
     /** SIGTERM first — the wrapper forwards it to tsx, which closes the server. */
     stop(): void {
         const child = this.child;
@@ -181,6 +221,8 @@ export class VrServer {
 
     dispose(): void {
         this.stop();
+        this.panel?.dispose();
+        this.panel = undefined;
         this.channel?.dispose();
         this.channel = undefined;
     }
@@ -249,23 +291,30 @@ export class VrServer {
         const banner = parseServeOutput(text);
         if (banner.failure && !this.child?.killed) {
             this.channel?.appendLine(`! ${banner.failure}`);
+            this.failure = banner.failure;
+            this.renderPanel();
         }
         if (!banner.headset.length) return;
         const fresh = banner.headset.filter((url) => !this.urls.includes(url));
         if (!fresh.length) return;
         this.urls.push(...fresh);
+        this.failure = null;
 
         const headset = this.urls[0];
+        // The code on screen IS the way in: open it once, not on every banner.
+        const firstReady = !this.panel;
+        this.renderPanel();
+        if (firstReady) this.showQr();
         void vscode.window
             .showInformationMessage(
-                `AuraVR écoute sur ${headset} — accepter l'avertissement de certificat dans le casque.`,
+                `AuraVR écoute sur ${headset} — scanner le QR code (À propos : accepter le certificat une fois).`,
+                'Afficher le QR',
                 'Copier l\'URL',
-                'Ouvrir',
                 'Arrêter',
             )
             .then(async (pick) => {
-                if (pick === 'Copier l\'URL') await vscode.env.clipboard.writeText(headset);
-                else if (pick === 'Ouvrir') await vscode.env.openExternal(vscode.Uri.parse(headset));
+                if (pick === 'Afficher le QR') this.showQr();
+                else if (pick === 'Copier l\'URL') await vscode.env.clipboard.writeText(headset);
                 else if (pick === 'Arrêter') this.stop();
             });
     }
