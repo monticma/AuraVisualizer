@@ -9,6 +9,7 @@ import { languageColor } from '../palette.ts';
 export interface HudHandlers {
   onMode: (mode: LayoutMode) => void;
   onMetric: (metric: LayoutMetric) => void;
+  onSpread: (value: number) => void;
   onTypes: (types: Set<string>) => void;
   onConfidence: (value: number) => void;
   onSearch: (query: string) => void;
@@ -18,6 +19,7 @@ export interface HudHandlers {
 export interface HudView {
   mode?: LayoutMode;
   metric?: LayoutMetric;
+  spread?: number;
   confidence?: number;
 }
 
@@ -71,6 +73,18 @@ export function createHud(
         <option value="complexity">Complexité</option>
         <option value="cognitive">Complexité cognitive</option>
         <option value="lines">Lignes</option>
+      </select>
+    </section>
+
+    <section class="hud-section">
+      <div class="hud-label">Espacement</div>
+      <select data-role="spread" title="Rayon des nœuds : plus il est grand, plus les fichiers respirent">
+        <option value="0.7">très serré · ×0,7</option>
+        <option value="0.85">serré · ×0,85</option>
+        <option value="1" selected>normal · ×1</option>
+        <option value="1.25">aéré · ×1,25</option>
+        <option value="1.5">large · ×1,5</option>
+        <option value="2">très large · ×2</option>
       </select>
     </section>
 
@@ -153,6 +167,11 @@ export function createHud(
   const metric = root.querySelector<HTMLSelectElement>('[data-role="metric"]');
   metric?.addEventListener('change', () => handlers.onMetric(metric.value as LayoutMetric));
 
+  const spread = root.querySelector<HTMLSelectElement>('[data-role="spread"]');
+  spread?.addEventListener('change', () =>
+    handlers.onSpread(Number.parseFloat(spread.value) || 1),
+  );
+
   const confidence = root.querySelector<HTMLSelectElement>('[data-role="confidence"]');
   confidence?.addEventListener('change', () =>
     handlers.onConfidence(Number.parseFloat(confidence.value) || 0),
@@ -195,6 +214,7 @@ export function createHud(
         }
       }
       if (view.metric && metric) metric.value = view.metric;
+      if (view.spread !== undefined && spread) spread.value = String(view.spread);
       if (view.confidence !== undefined && confidence) {
         confidence.value = String(view.confidence);
       }

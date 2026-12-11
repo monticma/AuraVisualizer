@@ -20,6 +20,7 @@ if (!canvas || !labelLayer || !hudRoot || !detailRoot || !diagRoot || !overlay |
 const state = {
   mode: 'relief' as LayoutMode,
   metric: 'complexity' as LayoutMetric,
+  spread: 1,
   types: new Set<string>(),
   confidence: 0,
   selected: null as string | null,
@@ -32,6 +33,26 @@ const state = {
 
 const isNetworkError = (error: unknown): boolean =>
   /fetch|network|load failed/i.test((error as Error)?.message ?? '');
+
+/** The spacing is a taste, not a property of the repository: it stays on this machine. */
+const SPREAD_KEY = 'auravr.spread';
+
+function readSpread(): number {
+  try {
+    const stored = Number.parseFloat(window.localStorage.getItem(SPREAD_KEY) ?? '');
+    return Number.isFinite(stored) && stored >= 0.7 && stored <= 2 ? stored : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function writeSpread(value: number): void {
+  try {
+    window.localStorage.setItem(SPREAD_KEY, String(value));
+  } catch {
+    // Private mode: the control still works for this session.
+  }
+}
 
 const CONNECTION_HELP =
   'Serveur AuraVR injoignable. Vérifie que « npm run dev » tourne, puis relance le tunnel : npm run tunnel';
@@ -78,12 +99,14 @@ async function boot(): Promise<void> {
   );
 
   const hotspots = await api.fetchHotspots(8);
+  state.spread = readSpread();
 
   const xrState: XrState = {
     mode: state.mode,
     metric: state.metric,
     confidence: state.confidence,
     labels: true,
+    spread: state.spread,
   };
   let xr: XrExperience | null = null;
 
@@ -108,6 +131,13 @@ async function boot(): Promise<void> {
       xr?.updateState({ metric });
       void refreshLayout().catch(() => undefined);
     },
+    onSpread: (value) => {
+      state.spread = value;
+      xrState.spread = value;
+      writeSpread(value);
+      scene.setSpread(value);
+      xr?.updateState({ spread: value });
+    },
     onTypes: (types) => {
       state.types = types;
       void refreshGraph().catch(() => undefined);
@@ -127,6 +157,8 @@ async function boot(): Promise<void> {
     },
     onHotspot: (id) => select(id),
   });
+  // The stored spacing is read before the panel exists, so mirror it once here.
+  hud.setView({ spread: state.spread });
 
   scene = new GraphScene(canvas!, labelLayer!, {
     onHover: () => undefined,
@@ -208,6 +240,7 @@ async function boot(): Promise<void> {
   state.layoutMs = layout.data.ms;
 
   scene.setData(graph.data.nodes, graph.data.links, layout.data);
+  scene.setSpread(state.spread);
   scene.setModeCamera(state.mode);
   renderDiag(scene.formatStats());
 
@@ -228,6 +261,13 @@ async function boot(): Promise<void> {
         xrState.metric = metric;
         hud.setView({ metric });
         void refreshLayout().catch(() => undefined);
+      },
+      onSpread: (value) => {
+        state.spread = value;
+        xrState.spread = value;
+        hud.setView({ spread: value });
+        writeSpread(value);
+        scene.setSpread(value);
       },
       onConfidence: (value) => {
         state.confidence = value;

@@ -24,6 +24,15 @@ const TABLE_HALF = 0.9;
 const HEIGHT_SCALE = 0.95;
 const NODE_MIN = 0.012;
 const NODE_MAX = 0.04;
+/**
+ * Spacing multiplier, the same idea as the webview's `Spread` slider. The table is a fixed
+ * 1.8 m, so the only way to open gaps between the files is to shrink the files: the layout
+ * is normalised, so scaling the forces and re-normalising would give the exact same
+ * picture. `spread` divides the radii; 1 is the tuned default, 3 makes the graph three
+ * times airier and three times harder to read from across the room.
+ */
+const SPREAD_MIN = 0.7;
+const SPREAD_MAX = 2;
 const MAX_LABELS = 14;
 // Levels are tuned for a black background: below ~0.4 the colours read as grey noise.
 const EDGE_IDLE = 0.75;
@@ -98,7 +107,10 @@ export class GraphScene {
   private indexById = new Map<string, number>();
   private neighbours = new Map<number, Set<number>>();
   private world = new Float32Array(0);
+  /** Radii as computed from the file size: `radii` is these divided by `spread`. */
+  private baseRadii = new Float32Array(0);
   private radii = new Float32Array(0);
+  private spread = 1;
   private baseColors = new Float32Array(0);
 
   private edgePositions = new Float32Array(0);
@@ -248,6 +260,31 @@ export class GraphScene {
     return this.radii[index] ?? NODE_MIN;
   }
 
+  get currentSpread(): number {
+    return this.spread;
+  }
+
+  /**
+   * Opens or closes the gaps between the files by shrinking or growing them. Instant: no
+   * layout recomputation, no refetch — what changes is the ratio between a node and the
+   * space it has, which is exactly what the webview's Spread slider ends up changing once
+   * its camera has refitted the graph.
+   */
+  setSpread(value: number): void {
+    const next = Math.min(SPREAD_MAX, Math.max(SPREAD_MIN, value));
+    if (Math.abs(next - this.spread) < 1e-3) return;
+    this.spread = next;
+    this.applySpread();
+    this.updateNodeMatrices();
+    this.refreshStyles();
+  }
+
+  private applySpread(): void {
+    for (let index = 0; index < this.baseRadii.length; index += 1) {
+      this.radii[index] = this.baseRadii[index] / this.spread;
+    }
+  }
+
   neighboursOf(index: number): number[] {
     return [...(this.neighbours.get(index) ?? [])];
   }
@@ -283,17 +320,19 @@ export class GraphScene {
     this.neighbours = new Map();
 
     const maxLines = Math.max(1, ...nodes.map((node) => node.lines));
+    this.baseRadii = new Float32Array(nodes.length);
     this.radii = new Float32Array(nodes.length);
     this.baseColors = new Float32Array(nodes.length * 3);
     const color = new THREE.Color();
     nodes.forEach((node, index) => {
-      this.radii[index] =
+      this.baseRadii[index] =
         NODE_MIN + (NODE_MAX - NODE_MIN) * clamp01(Math.sqrt(node.lines / maxLines));
       color.set(languageColor(node.language));
       this.baseColors[index * 3] = color.r;
       this.baseColors[index * 3 + 1] = color.g;
       this.baseColors[index * 3 + 2] = color.b;
     });
+    this.applySpread();
 
     this.world = new Float32Array(nodes.length * 3);
     this.applyPositions(layout);
