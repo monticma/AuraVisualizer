@@ -12,7 +12,31 @@ import {
 import type { LayoutMetric, LayoutMode, LayoutResponse, NodeDTO } from '../shared/types.ts';
 import type { SnapshotDb } from './db.ts';
 
-const ITERATIONS = 120;
+const ITERATIONS = 300;
+/**
+ * Bumped whenever the simulation or the normalisation changes: it is part of the
+ * cache file name, so a stale layout computed with the old parameters is never
+ * served after an update.
+ */
+const LAYOUT_VERSION = 2;
+
+// Same order of magnitude as the 3D graph of the extension (`charge -30 × spread`,
+// links at `30 × spread`): the point is that the VR table looks like the webview —
+// airy, with room between the clusters — instead of a dense ball.
+const CHARGE = -30;
+const CHARGE_MAX_DISTANCE = 200;
+const LINK_DISTANCE = 30;
+const LINK_STRENGTH = 0.55;
+const COLLIDE_RADIUS = 1.15;
+const ALPHA_DECAY = 0.03;
+
+/**
+ * The bulk of the graph fills the table and the last 2 % hug the rim. Normalising
+ * by the **maximum** extent is what used to squash everything into the middle: one
+ * far-flung file decided the scale for every other file.
+ */
+const EXTENT_PERCENTILE = 0.98;
+
 const RELIEF_BASE_Y = 0.04;
 const RELIEF_HEIGHT = 0.55;
 
@@ -57,14 +81,19 @@ const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
 const clamp = (value: number): number => Math.max(-1.2, Math.min(1.2, value));
 
 function extent(values: number[]): { center: number; half: number } {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const value of values) {
-    if (value < min) min = value;
-    if (value > max) max = value;
-  }
-  if (!Number.isFinite(min) || !Number.isFinite(max)) return { center: 0, half: 1 };
-  return { center: (min + max) / 2, half: Math.max(Math.abs(max - min) / 2, 1e-6) };
+  if (values.length === 0) return { center: 0, half: 1 };
+  const sorted = [...values].sort((a, b) => a - b);
+  // Median rather than the mean: one outlier far from the pack must not drag the
+  // centre of the table with it.
+  const center = sorted[Math.floor((sorted.length - 1) / 2)];
+  const deviations = values.map((value) => Math.abs(value - center)).sort((a, b) => a - b);
+  const index = Math.min(
+    deviations.length - 1,
+    Math.floor(EXTENT_PERCENTILE * (deviations.length - 1)),
+  );
+  const half = deviations[index];
+  if (!Number.isFinite(center) || !Number.isFinite(half)) return { center: 0, half: 1 };
+  return { center, half: Math.max(half, 1e-6) };
 }
 
 function percentile(values: number[], ratio: number): number {
@@ -96,7 +125,7 @@ export async function getLayout(
   const cacheDir = request.cacheDir ?? path.resolve(process.cwd(), '.auravr', 'layout');
   const cacheFile = path.join(
     cacheDir,
-    `${mode}-${metric}-${createHash('sha1').update(revision).digest('hex').slice(0, 12)}.json`,
+    `v${LAYOUT_VERSION}-${mode}-${metric}-${createHash('sha1').update(revision).digest('hex').slice(0, 12)}.json`,
   );
 
   try {
@@ -122,6 +151,9 @@ export async function getLayout(
     x: 0,
     y: 0,
     z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
     value: metricValue(node, metric),
   }));
 
@@ -142,19 +174,27 @@ export async function getLayout(
   }));
 
   const dimensions: 2 | 3 = mode === 'relief' ? 2 : 3;
-  const simulation = forceSimulation(nodes).numDimensions(dimensions);
+  // The dimensions must be passed to the constructor, not set afterwards: d3-force-3d
+  // only initialises the velocities of the axes it knows about at construction, so
+  // `forceSimulation(nodes).numDimensions(3)` leaves `vz` undefined and the very first
+  // tick turns every `z` into NaN — which is exactly what "the nodes are packed in the
+  // middle" looked like from the headset (degenerate instance matrices).
+  const simulation = forceSimulation(nodes, dimensions);
   simulation.randomSource(mulberry32(seed));
   simulation.force(
     'link',
     forceLink<LayoutLink>(links)
       .id((node) => node.id)
-      .distance((link) => 3 + 14 * (1 - link.confidence))
-      .strength(0.55),
+      .distance(LINK_DISTANCE)
+      .strength(LINK_STRENGTH),
   );
-  simulation.force('charge', forceManyBody().strength(-18).distanceMax(80).theta(1.1));
+  simulation.force(
+    'charge',
+    forceManyBody().strength(CHARGE).distanceMax(CHARGE_MAX_DISTANCE).theta(1.1),
+  );
   simulation.force('center', forceCenter(0, 0, 0));
-  simulation.force('collide', forceCollide(1.15).iterations(1));
-  simulation.alphaDecay(0.05);
+  simulation.force('collide', forceCollide(COLLIDE_RADIUS).iterations(1));
+  simulation.alphaDecay(ALPHA_DECAY);
   simulation.stop();
   // Yield every 10 ticks: the simulation is CPU-bound and must not stall the API.
   const batch = 10;
@@ -162,6 +202,18 @@ export async function getLayout(
     simulation.tick(Math.min(batch, ITERATIONS - done));
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
+
+  // Never hand the headset a NaN: a single one turns an instance matrix degenerate and
+  // the file disappears without a word. A node the simulation could not place goes back
+  // to its deterministic spiral slot instead.
+  nodes.forEach((entry, index) => {
+    if (Number.isFinite(entry.x) && Number.isFinite(entry.y) && Number.isFinite(entry.z)) return;
+    const radius = Math.sqrt(index + 1) * 2.2;
+    const angle = index * 2.399963;
+    entry.x = radius * Math.cos(angle);
+    entry.y = radius * Math.sin(angle);
+    entry.z = 0;
+  });
 
   // Relief: the force plane lands on X/Z, the metric becomes height.
   const planeValues = nodes.map((entry) => (mode === 'relief' ? entry.y : entry.z));

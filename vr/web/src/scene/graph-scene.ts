@@ -396,7 +396,10 @@ export class GraphScene {
       this.nodeMesh.geometry.dispose();
       (this.nodeMesh.material as THREE.Material).dispose();
     }
-    const geometry = new THREE.IcosahedronGeometry(1, 0);
+    // Detail 1 (80 triangles) and not 0 (20): at 2–4 cm from the eye a raw icosahedron
+    // reads as a chipped pebble, which is most of what "the VR render looks messy" was
+    // about. It is still one instanced draw call and 24 k triangles for 300 files.
+    const geometry = new THREE.IcosahedronGeometry(1, 1);
     const material = new THREE.MeshLambertMaterial({});
     const mesh = new THREE.InstancedMesh(geometry, material, this.nodes.length);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

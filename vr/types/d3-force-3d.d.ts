@@ -26,7 +26,10 @@ declare module 'd3-force-3d' {
     nodes(): N[];
   }
 
-  export function forceSimulation<N extends SimNode>(nodes?: N[]): Simulation<N>;
+  export function forceSimulation<N extends SimNode>(
+    nodes?: N[],
+    numDimensions?: 1 | 2 | 3,
+  ): Simulation<N>;
 
   export interface LinkForce<L> {
     id(accessor: (node: SimNode) => string): LinkForce<L>;

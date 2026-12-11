@@ -37,3 +37,6 @@ docs/
 
 # Coverage reports (npx vitest run --coverage)
 coverage/
+
+# AuraVR layout cache, written next to the database (vr/server/layout.ts)
+.auravr/
