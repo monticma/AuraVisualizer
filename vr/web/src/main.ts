@@ -20,7 +20,8 @@ if (!canvas || !labelLayer || !hudRoot || !detailRoot || !diagRoot || !overlay |
 const state = {
   mode: 'relief' as LayoutMode,
   metric: 'complexity' as LayoutMetric,
-  spread: 1,
+  nodeSize: 1,
+  repulsion: 1,
   types: new Set<string>(),
   confidence: 0,
   selected: null as string | null,
@@ -34,21 +35,22 @@ const state = {
 const isNetworkError = (error: unknown): boolean =>
   /fetch|network|load failed/i.test((error as Error)?.message ?? '');
 
-/** The spacing is a taste, not a property of the repository: it stays on this machine. */
-const SPREAD_KEY = 'auravr.spread';
+/** Two tastes, not properties of the repository: they stay on this machine. */
+const SIZE_KEY = 'auravr.nodeSize';
+const REPULSION_KEY = 'auravr.repulsion';
 
-function readSpread(): number {
+function readSetting(key: string, min: number, max: number): number {
   try {
-    const stored = Number.parseFloat(window.localStorage.getItem(SPREAD_KEY) ?? '');
-    return Number.isFinite(stored) && stored >= 0.7 && stored <= 2 ? stored : 1;
+    const stored = Number.parseFloat(window.localStorage.getItem(key) ?? '');
+    return Number.isFinite(stored) && stored >= min && stored <= max ? stored : 1;
   } catch {
     return 1;
   }
 }
 
-function writeSpread(value: number): void {
+function writeSetting(key: string, value: number): void {
   try {
-    window.localStorage.setItem(SPREAD_KEY, String(value));
+    window.localStorage.setItem(key, String(value));
   } catch {
     // Private mode: the control still works for this session.
   }
@@ -99,14 +101,16 @@ async function boot(): Promise<void> {
   );
 
   const hotspots = await api.fetchHotspots(8);
-  state.spread = readSpread();
+  state.nodeSize = readSetting(SIZE_KEY, 0.6, 2.2);
+  state.repulsion = readSetting(REPULSION_KEY, 0.6, 1.8);
 
   const xrState: XrState = {
     mode: state.mode,
     metric: state.metric,
     confidence: state.confidence,
     labels: true,
-    spread: state.spread,
+    nodeSize: state.nodeSize,
+    repulsion: state.repulsion,
   };
   let xr: XrExperience | null = null;
 
@@ -131,12 +135,20 @@ async function boot(): Promise<void> {
       xr?.updateState({ metric });
       void refreshLayout().catch(() => undefined);
     },
-    onSpread: (value) => {
-      state.spread = value;
-      xrState.spread = value;
-      writeSpread(value);
-      scene.setSpread(value);
-      xr?.updateState({ spread: value });
+    onNodeSize: (value) => {
+      state.nodeSize = value;
+      xrState.nodeSize = value;
+      writeSetting(SIZE_KEY, value);
+      scene.setNodeScale(value);
+      xr?.updateState({ nodeSize: value });
+    },
+    onRepulsion: (value) => {
+      state.repulsion = value;
+      xrState.repulsion = value;
+      writeSetting(REPULSION_KEY, value);
+      scene.setRepulsion(value);
+      xr?.updateState({ repulsion: value });
+      xr?.refresh();
     },
     onTypes: (types) => {
       state.types = types;
@@ -157,8 +169,8 @@ async function boot(): Promise<void> {
     },
     onHotspot: (id) => select(id),
   });
-  // The stored spacing is read before the panel exists, so mirror it once here.
-  hud.setView({ spread: state.spread });
+  // The stored settings are read before the panel exists, so mirror them once here.
+  hud.setView({ nodeSize: state.nodeSize, repulsion: state.repulsion });
 
   scene = new GraphScene(canvas!, labelLayer!, {
     onHover: () => undefined,
@@ -240,7 +252,8 @@ async function boot(): Promise<void> {
   state.layoutMs = layout.data.ms;
 
   scene.setData(graph.data.nodes, graph.data.links, layout.data);
-  scene.setSpread(state.spread);
+  scene.setNodeScale(state.nodeSize);
+  scene.setRepulsion(state.repulsion);
   scene.setModeCamera(state.mode);
   renderDiag(scene.formatStats());
 
@@ -262,12 +275,20 @@ async function boot(): Promise<void> {
         hud.setView({ metric });
         void refreshLayout().catch(() => undefined);
       },
-      onSpread: (value) => {
-        state.spread = value;
-        xrState.spread = value;
-        hud.setView({ spread: value });
-        writeSpread(value);
-        scene.setSpread(value);
+      onNodeSize: (value) => {
+        state.nodeSize = value;
+        xrState.nodeSize = value;
+        hud.setView({ nodeSize: value });
+        writeSetting(SIZE_KEY, value);
+        scene.setNodeScale(value);
+      },
+      onRepulsion: (value) => {
+        state.repulsion = value;
+        xrState.repulsion = value;
+        hud.setView({ repulsion: value });
+        writeSetting(REPULSION_KEY, value);
+        scene.setRepulsion(value);
+        xr?.refresh();
       },
       onConfidence: (value) => {
         state.confidence = value;

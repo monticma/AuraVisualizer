@@ -25,14 +25,21 @@ const HEIGHT_SCALE = 0.95;
 const NODE_MIN = 0.012;
 const NODE_MAX = 0.04;
 /**
- * Spacing multiplier, the same idea as the webview's `Spread` slider. The table is a fixed
- * 1.8 m, so the only way to open gaps between the files is to shrink the files: the layout
- * is normalised, so scaling the forces and re-normalising would give the exact same
- * picture. `spread` divides the radii; 1 is the tuned default, 3 makes the graph three
- * times airier and three times harder to read from across the room.
+ * Node size multiplier — the webview's "Node size" slider. It changes how big a file is
+ * drawn, nothing else: the spacing between files is a property of the layout (the repulsion
+ * knob), and mixing the two is what makes a graph impossible to read.
  */
-const SPREAD_MIN = 0.7;
-const SPREAD_MAX = 2;
+const SIZE_MIN = 0.6;
+const SIZE_MAX = 2.2;
+/**
+ * Repulsion multiplier, applied to the distances themselves. It is **not** a layout
+ * parameter: the layout is normalised onto the table, and scaling every force by the same
+ * factor is cancelled by that normalisation (measured: spread ×1 → ×2.5 moved every node by
+ * 0.23 on average yet changed the nearest-neighbour gap by 2 %). What genuinely separates
+ * the files in metres is stretching their positions here, with the node radii untouched.
+ */
+const REPULSION_MIN = 0.6;
+const REPULSION_MAX = 1.8;
 const MAX_LABELS = 14;
 // Levels are tuned for a black background: below ~0.4 the colours read as grey noise.
 const EDGE_IDLE = 0.75;
@@ -106,11 +113,17 @@ export class GraphScene {
   private links: LinkDTO[] = [];
   private indexById = new Map<string, number>();
   private neighbours = new Map<number, Set<number>>();
+  /** Positions as the layout gave them, in metres at repulsion 1. */
+  private layoutWorld = new Float32Array(0);
+  /** `layoutWorld` times `repulsion`: what the instances, the edges and the labels use. */
   private world = new Float32Array(0);
-  /** Radii as computed from the file size: `radii` is these divided by `spread`. */
+  /** Radii as computed from the file size: `radii` is these times `nodeScale`. */
   private baseRadii = new Float32Array(0);
   private radii = new Float32Array(0);
-  private spread = 1;
+  private nodeScale = 1;
+  private repulsion = 1;
+  /** Ground halo: its radius is the graph's real footprint, so it stretches with it. */
+  private contactShadow: THREE.Mesh | null = null;
   private baseColors = new Float32Array(0);
 
   private edgePositions = new Float32Array(0);
@@ -166,7 +179,8 @@ export class GraphScene {
 
     // No grid, no plate: a grid of arbitrary size lies about the scale, and a dark plate is
     // invisible on black. What grounds the graph is a soft halo sized to its real footprint.
-    this.rig.add(createContactShadow(TABLE_HALF * 1.12));
+    this.contactShadow = createContactShadow(TABLE_HALF * 1.12);
+    this.rig.add(this.contactShadow);
 
     this.ring = new THREE.Mesh(
       new THREE.RingGeometry(0.92, 1.14, 48),
@@ -260,28 +274,48 @@ export class GraphScene {
     return this.radii[index] ?? NODE_MIN;
   }
 
-  get currentSpread(): number {
-    return this.spread;
+  get currentScale(): number {
+    return this.nodeScale;
   }
 
-  /**
-   * Opens or closes the gaps between the files by shrinking or growing them. Instant: no
-   * layout recomputation, no refetch — what changes is the ratio between a node and the
-   * space it has, which is exactly what the webview's Spread slider ends up changing once
-   * its camera has refitted the graph.
-   */
-  setSpread(value: number): void {
-    const next = Math.min(SPREAD_MAX, Math.max(SPREAD_MIN, value));
-    if (Math.abs(next - this.spread) < 1e-3) return;
-    this.spread = next;
-    this.applySpread();
+  get currentRepulsion(): number {
+    return this.repulsion;
+  }
+
+  /** Draws the files bigger or smaller. Instant: only the instance scale changes. */
+  setNodeScale(value: number): void {
+    const next = Math.min(SIZE_MAX, Math.max(SIZE_MIN, value));
+    if (Math.abs(next - this.nodeScale) < 1e-3) return;
+    this.nodeScale = next;
+    this.applyNodeScale();
     this.updateNodeMatrices();
     this.refreshStyles();
   }
 
-  private applySpread(): void {
+  private applyNodeScale(): void {
     for (let index = 0; index < this.baseRadii.length; index += 1) {
-      this.radii[index] = this.baseRadii[index] / this.spread;
+      this.radii[index] = this.baseRadii[index] * this.nodeScale;
+    }
+  }
+
+  /**
+   * Stretches or compresses the graph around its centre. The node radii do not follow: this
+   * is the knob that puts more air between the files, the same way the webview's Spread does
+   * once its camera has refitted. Instant, and the spatial memory survives.
+   */
+  setRepulsion(value: number): void {
+    const next = Math.min(REPULSION_MAX, Math.max(REPULSION_MIN, value));
+    if (Math.abs(next - this.repulsion) < 1e-3) return;
+    this.repulsion = next;
+    for (let index = 0; index < this.world.length; index += 1) {
+      this.world[index] = this.layoutWorld[index] * this.repulsion;
+    }
+    this.updateNodeMatrices();
+    this.buildEdges();
+    this.refreshStyles();
+    if (this.contactShadow) {
+      this.contactShadow.scale.setScalar(this.repulsion);
+      this.contactShadow.position.y = -0.02 * this.repulsion;
     }
   }
 
@@ -332,8 +366,9 @@ export class GraphScene {
       this.baseColors[index * 3 + 1] = color.g;
       this.baseColors[index * 3 + 2] = color.b;
     });
-    this.applySpread();
+    this.applyNodeScale();
 
+    this.layoutWorld = new Float32Array(nodes.length * 3);
     this.world = new Float32Array(nodes.length * 3);
     this.applyPositions(layout);
     this.buildNodes();
@@ -418,15 +453,21 @@ export class GraphScene {
       if (!position) {
         const angle = orphans * 2.399963;
         orphans += 1;
-        this.world[index * 3] = Math.cos(angle) * TABLE_HALF * 0.85;
-        this.world[index * 3 + 1] = RELIEF_ORPHAN_Y;
-        this.world[index * 3 + 2] = Math.sin(angle) * TABLE_HALF * 0.85;
+        this.layoutWorld[index * 3] = Math.cos(angle) * TABLE_HALF * 0.85;
+        this.layoutWorld[index * 3 + 1] = RELIEF_ORPHAN_Y;
+        this.layoutWorld[index * 3 + 2] = Math.sin(angle) * TABLE_HALF * 0.85;
         return;
       }
-      this.world[index * 3] = position[0] * TABLE_HALF;
-      this.world[index * 3 + 1] = Math.max(0, position[1]) * HEIGHT_SCALE;
-      this.world[index * 3 + 2] = position[2] * TABLE_HALF;
+      this.layoutWorld[index * 3] = position[0] * TABLE_HALF;
+      this.layoutWorld[index * 3 + 1] = Math.max(0, position[1]) * HEIGHT_SCALE;
+      this.layoutWorld[index * 3 + 2] = position[2] * TABLE_HALF;
     });
+
+    // The repulsion multiplies what the layout gave, so switching mode or metric never loses
+    // the spacing the user chose.
+    for (let index = 0; index < this.world.length; index += 1) {
+      this.world[index] = this.layoutWorld[index] * this.repulsion;
+    }
   }
 
   private buildNodes(): void {

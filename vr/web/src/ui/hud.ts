@@ -9,7 +9,8 @@ import { languageColor } from '../palette.ts';
 export interface HudHandlers {
   onMode: (mode: LayoutMode) => void;
   onMetric: (metric: LayoutMetric) => void;
-  onSpread: (value: number) => void;
+  onNodeSize: (value: number) => void;
+  onRepulsion: (value: number) => void;
   onTypes: (types: Set<string>) => void;
   onConfidence: (value: number) => void;
   onSearch: (query: string) => void;
@@ -19,7 +20,8 @@ export interface HudHandlers {
 export interface HudView {
   mode?: LayoutMode;
   metric?: LayoutMetric;
-  spread?: number;
+  nodeSize?: number;
+  repulsion?: number;
   confidence?: number;
 }
 
@@ -77,14 +79,26 @@ export function createHud(
     </section>
 
     <section class="hud-section">
-      <div class="hud-label">Espacement</div>
-      <select data-role="spread" title="Rayon des nœuds : plus il est grand, plus les fichiers respirent">
-        <option value="0.7">très serré · ×0,7</option>
-        <option value="0.85">serré · ×0,85</option>
+      <div class="hud-label">Taille des nœuds</div>
+      <select data-role="size" title="Grosseur des sphères, sans toucher aux distances">
+        <option value="0.6">très petits · ×0,6</option>
+        <option value="0.8">petits · ×0,8</option>
+        <option value="1" selected>normaux · ×1</option>
+        <option value="1.3">gros · ×1,3</option>
+        <option value="1.7">très gros · ×1,7</option>
+        <option value="2.2">énormes · ×2,2</option>
+      </select>
+    </section>
+
+    <section class="hud-section">
+      <div class="hud-label">Répulsion</div>
+      <select data-role="repulsion" title="Écartement réel des nœuds : étire le graphe sans grossir les sphères">
+        <option value="0.6">tassé · ×0,6</option>
+        <option value="0.8">dense · ×0,8</option>
         <option value="1" selected>normal · ×1</option>
-        <option value="1.25">aéré · ×1,25</option>
+        <option value="1.2">aéré · ×1,2</option>
         <option value="1.5">large · ×1,5</option>
-        <option value="2">très large · ×2</option>
+        <option value="1.8">très large · ×1,8</option>
       </select>
     </section>
 
@@ -167,9 +181,14 @@ export function createHud(
   const metric = root.querySelector<HTMLSelectElement>('[data-role="metric"]');
   metric?.addEventListener('change', () => handlers.onMetric(metric.value as LayoutMetric));
 
-  const spread = root.querySelector<HTMLSelectElement>('[data-role="spread"]');
-  spread?.addEventListener('change', () =>
-    handlers.onSpread(Number.parseFloat(spread.value) || 1),
+  const size = root.querySelector<HTMLSelectElement>('[data-role="size"]');
+  size?.addEventListener('change', () =>
+    handlers.onNodeSize(Number.parseFloat(size.value) || 1),
+  );
+
+  const repulsion = root.querySelector<HTMLSelectElement>('[data-role="repulsion"]');
+  repulsion?.addEventListener('change', () =>
+    handlers.onRepulsion(Number.parseFloat(repulsion.value) || 1),
   );
 
   const confidence = root.querySelector<HTMLSelectElement>('[data-role="confidence"]');
@@ -214,7 +233,8 @@ export function createHud(
         }
       }
       if (view.metric && metric) metric.value = view.metric;
-      if (view.spread !== undefined && spread) spread.value = String(view.spread);
+      if (view.nodeSize !== undefined && size) size.value = String(view.nodeSize);
+      if (view.repulsion !== undefined && repulsion) repulsion.value = String(view.repulsion);
       if (view.confidence !== undefined && confidence) {
         confidence.value = String(view.confidence);
       }

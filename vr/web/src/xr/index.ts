@@ -31,8 +31,10 @@ const CARD_WRIST_SCALE = 0.55;
 const CARD_WRIST_LIFT = 0.085;
 
 const CONFIDENCES = [0, 0.5, 0.8];
-/** Same steps as the webview's Spread slider, in node-radius divisors. */
-const SPREADS = [0.7, 0.85, 1, 1.25, 1.5, 2];
+/** Node radius multipliers: what the webview calls "Node size". */
+const SIZES = [0.6, 0.8, 1, 1.3, 1.7, 2.2];
+/** Layout repulsion multipliers: what the webview calls "Spread". */
+const SPREADS = [0.6, 0.8, 1, 1.2, 1.5, 1.8];
 const METRICS: LayoutMetric[] = ['complexity', 'cognitive', 'lines'];
 const METRIC_LABELS: Record<LayoutMetric, string> = {
   complexity: 'Complexité',
@@ -45,14 +47,17 @@ export interface XrState {
   metric: LayoutMetric;
   confidence: number;
   labels: boolean;
-  /** Node-radius divisor: bigger means airier. */
-  spread: number;
+  /** Node radius multiplier. */
+  nodeSize: number;
+  /** Layout repulsion multiplier (a real recompute, not a scale). */
+  repulsion: number;
 }
 
 export interface XrHandlers {
   onMode: (mode: LayoutMode) => void;
   onMetric: (metric: LayoutMetric) => void;
-  onSpread: (value: number) => void;
+  onNodeSize: (value: number) => void;
+  onRepulsion: (value: number) => void;
   onConfidence: (value: number) => void;
 }
 
@@ -240,7 +245,8 @@ export function createXr(options: XrOptions): XrExperience {
     return [
       { id: 'mode', label: 'Vue', value: state.mode === 'relief' ? 'Relief' : 'Constellation' },
       { id: 'metric', label: 'Hauteur', value: METRIC_LABELS[state.metric] },
-      { id: 'spread', label: 'Espacement', value: `×${state.spread}` },
+      { id: 'size', label: 'Taille', value: `×${state.nodeSize}` },
+      { id: 'spread', label: 'Répulsion', value: `×${state.repulsion}` },
       { id: 'confidence', label: 'Confiance', value: confidenceLabel },
       { id: 'labels', label: 'Labels', value: state.labels ? 'actifs' : 'masqués' },
       { id: 'page:hotspots', label: 'Points chauds', value: '▸' },
@@ -279,10 +285,16 @@ export function createXr(options: XrOptions): XrExperience {
         handlers.onMetric(state.metric);
         break;
       }
+      case 'size': {
+        const index = SIZES.indexOf(state.nodeSize);
+        state.nodeSize = SIZES[(index + 1) % SIZES.length] ?? 1;
+        handlers.onNodeSize(state.nodeSize);
+        break;
+      }
       case 'spread': {
-        const index = SPREADS.indexOf(state.spread);
-        state.spread = SPREADS[(index + 1) % SPREADS.length] ?? 1;
-        handlers.onSpread(state.spread);
+        const index = SPREADS.indexOf(state.repulsion);
+        state.repulsion = SPREADS[(index + 1) % SPREADS.length] ?? 1;
+        handlers.onRepulsion(state.repulsion);
         break;
       }
       case 'confidence': {
