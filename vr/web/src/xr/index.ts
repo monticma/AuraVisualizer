@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
-import type { ColorMode, FileDetailResponse, HotspotDTO } from '../../../shared/types.ts';
+import type { ColorMode, FileDetailResponse, HotspotDTO, ViewMode } from '../../../shared/types.ts';
 import {
   fitLabelsDetailed,
   type LabelCandidate,
@@ -31,12 +31,16 @@ const SIZES = [0.5, 0.6, 0.7, 0.8, 0.9, 1];
 /** Layout repulsion multipliers: what the webview calls "Spread". */
 const SPREADS = [0.6, 0.8, 1, 1.3, 1.6, 2, 2.5, 3];
 const COLOR_MODES: ColorMode[] = ['community', 'language'];
+const VIEW_MODES: ViewMode[] = ['cloud', 'city'];
+const VIEW_LABELS: Record<ViewMode, string> = { cloud: 'Nuage', city: 'City' };
 const COLOR_LABELS: Record<ColorMode, string> = {
   community: 'Communautés',
   language: 'Langage',
 };
 
 export interface XrState {
+  /** Cloud (spheres) or City (one building per file). */
+  view: ViewMode;
   confidence: number;
   labels: boolean;
   /** Node radius multiplier. */
@@ -48,6 +52,7 @@ export interface XrState {
 }
 
 export interface XrHandlers {
+  onView: (view: ViewMode) => void;
   onColorMode: (mode: ColorMode) => void;
   onNodeSize: (value: number) => void;
   onRepulsion: (value: number) => void;
@@ -235,14 +240,23 @@ export function createXr(options: XrOptions): XrExperience {
     }
     const confidenceLabel =
       state.confidence === 0 ? 'toutes' : `≥ ${state.confidence.toFixed(1)}`;
+    const shared = [
+      { id: 'labels', label: 'Labels', value: state.labels ? 'actifs' : 'masqués' },
+      { id: 'page:hotspots', label: 'Points chauds', value: '▸' },
+      { id: 'recenter', label: 'Recentrer', value: '⟲' },
+    ];
+    // The City is coloured by height and has its own metric: size, repulsion, colour and
+    // link confidence have nothing to act on, so the rows are simply not offered.
+    if (state.view === 'city') {
+      return [{ id: 'view', label: 'Vue', value: VIEW_LABELS[state.view] }, ...shared];
+    }
     return [
+      { id: 'view', label: 'Vue', value: VIEW_LABELS[state.view] },
       { id: 'color', label: 'Couleur', value: COLOR_LABELS[state.colorMode] },
       { id: 'size', label: 'Taille', value: `×${state.nodeSize}` },
       { id: 'spread', label: 'Répulsion', value: `×${state.repulsion}` },
       { id: 'confidence', label: 'Confiance', value: confidenceLabel },
-      { id: 'labels', label: 'Labels', value: state.labels ? 'actifs' : 'masqués' },
-      { id: 'page:hotspots', label: 'Points chauds', value: '▸' },
-      { id: 'recenter', label: 'Recentrer', value: '⟲' },
+      ...shared,
     ];
   }
 
@@ -266,6 +280,16 @@ export function createXr(options: XrOptions): XrExperience {
       return;
     }
     switch (id) {
+      case 'view': {
+        const index = VIEW_MODES.indexOf(state.view);
+        state.view = VIEW_MODES[(index + 1) % VIEW_MODES.length] ?? 'cloud';
+        handlers.onView(state.view);
+        // The two views are different worlds: the table is re-framed in front of the user.
+        needsRecenter = true;
+        refreshFit();
+        refreshPulse();
+        break;
+      }
       case 'color': {
         const index = COLOR_MODES.indexOf(state.colorMode);
         state.colorMode = COLOR_MODES[(index + 1) % COLOR_MODES.length] ?? 'community';

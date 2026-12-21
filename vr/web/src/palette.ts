@@ -79,3 +79,36 @@ export function communityColor(community: number | undefined): string {
   if (community === undefined || community === null) return FALLBACK_COMMUNITY;
   return COMMUNITY_COLORS[community % COMMUNITY_COLORS.length];
 }
+
+/** City ramp — the webview's `RAMP`, low (cold) to high (hot). */
+const CITY_RAMP = ['#5b6b82', '#2f8f9d', '#e0b53a', '#d1462f'];
+/** The bounded top band of the city, the only place the hottest red appears. */
+export const CITY_HOT = '#d1462f';
+
+function hexToRgb(hex: string): [number, number, number] {
+  const match = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!match) return [255, 255, 255];
+  return [parseInt(match[1], 16), parseInt(match[2], 16), parseInt(match[3], 16)];
+}
+
+/** Same interpolation as `rampColor` in the webview, so a tier has the same colour. */
+export function cityRampColor(t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (CITY_RAMP.length - 1);
+  const low = Math.min(Math.floor(scaled), CITY_RAMP.length - 2);
+  const frac = scaled - low;
+  const a = hexToRgb(CITY_RAMP[low]);
+  const b = hexToRgb(CITY_RAMP[low + 1]);
+  const r = Math.round(a[0] + (b[0] - a[0]) * frac);
+  const g = Math.round(a[1] + (b[1] - a[1]) * frac);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * frac);
+  return `rgb(${r},${g},${bl})`;
+}
+
+/** "Grey glass": keep a hint of the colour, drain it to a flat grey (docs, data, config, assets). */
+export function greyedColor(color: string): string {
+  const [r, g, b] = hexToRgb(color);
+  const luma = (0.3 * r + 0.59 * g + 0.11 * b) / 255;
+  const grey = Math.round((luma * 0.55 + 0.12) * 255);
+  return `rgb(${grey},${grey},${grey})`;
+}

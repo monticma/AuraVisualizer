@@ -1,4 +1,5 @@
-import type { ColorMode } from '../../shared/types.ts';
+import type { ColorMode, ViewMode } from '../../shared/types.ts';
+import { buildCityModel, type CityModel } from './city/city-model.ts';
 import * as api from './data/api.ts';
 import { GraphScene, type SceneStats } from './scene/graph-scene.ts';
 import { showDetail } from './ui/detail.ts';
@@ -18,6 +19,7 @@ if (!canvas || !labelLayer || !hudRoot || !detailRoot || !diagRoot || !overlay |
 }
 
 const state = {
+  view: 'cloud' as ViewMode,
   colorMode: 'community' as ColorMode,
   nodeSize: 1,
   repulsion: 1,
@@ -38,6 +40,8 @@ const isNetworkError = (error: unknown): boolean =>
 const SIZE_KEY = 'auravr.nodeSize';
 const REPULSION_KEY = 'auravr.repulsion';
 const COLOR_KEY = 'auravr.colorMode';
+/** The view is a taste too: reopening the headset on the City you left it on is expected. */
+const VIEW_KEY = 'auravr.view';
 
 function readSetting(key: string, min: number, max: number): number {
   try {
@@ -67,6 +71,22 @@ function readColorMode(): ColorMode {
 function writeColorMode(mode: ColorMode): void {
   try {
     window.localStorage.setItem(COLOR_KEY, mode);
+  } catch {
+    // Private mode.
+  }
+}
+
+function readView(): ViewMode {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === 'city' ? 'city' : 'cloud';
+  } catch {
+    return 'cloud';
+  }
+}
+
+function writeView(view: ViewMode): void {
+  try {
+    window.localStorage.setItem(VIEW_KEY, view);
   } catch {
     // Private mode.
   }
@@ -120,8 +140,10 @@ async function boot(): Promise<void> {
   state.nodeSize = readSetting(SIZE_KEY, 0.5, 1);
   state.repulsion = readSetting(REPULSION_KEY, 0.6, 3);
   state.colorMode = readColorMode();
+  state.view = readView();
 
   const xrState: XrState = {
+    view: state.view,
     confidence: state.confidence,
     labels: true,
     nodeSize: state.nodeSize,
@@ -139,6 +161,7 @@ async function boot(): Promise<void> {
   };
 
   const hud = createHud(hudRoot!, meta.data, hotspots.data, {
+    onView: (view) => applyView(view),
     onColorMode: (mode) => {
       state.colorMode = mode;
       xrState.colorMode = mode;
@@ -182,6 +205,7 @@ async function boot(): Promise<void> {
   });
   // The stored settings are read before the panel exists, so mirror them once here.
   hud.setView({
+    view: state.view,
     colorMode: state.colorMode,
     nodeSize: state.nodeSize,
     repulsion: state.repulsion,
@@ -212,6 +236,20 @@ async function boot(): Promise<void> {
   });
 
   detailRoot!.addEventListener('detail-close', () => scene.selectNode(-1));
+
+  // Built once, on the first switch to the City: the plan costs a treemap over every node
+  // and the node list never changes after boot (filters act on the links).
+  let cityModel: CityModel | null = null;
+
+  function applyView(view: ViewMode): void {
+    state.view = view;
+    xrState.view = view;
+    writeView(view);
+    hud.setView({ view });
+    scene.setCity(view === 'city' ? (cityModel ??= buildCityModel(graph.data.nodes)) : null);
+    xr?.updateState({ view });
+    xr?.refresh();
+  }
 
   async function refreshGraph(): Promise<void> {
     hud.setBusy(true);
@@ -253,6 +291,7 @@ async function boot(): Promise<void> {
   scene.setNodeScale(state.nodeSize);
   scene.setRepulsion(state.repulsion);
   scene.frameDefault();
+  if (state.view === 'city') applyView('city');
   renderDiag(scene.formatStats());
 
   xr = createXr({
@@ -261,6 +300,7 @@ async function boot(): Promise<void> {
     projectName: meta.data.projectName,
     state: xrState,
     handlers: {
+      onView: (view) => applyView(view),
       onColorMode: (mode) => {
         state.colorMode = mode;
         xrState.colorMode = mode;

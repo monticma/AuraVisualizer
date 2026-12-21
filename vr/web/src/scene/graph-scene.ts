@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { ColorMode, LayoutResponse, LinkDTO, NodeDTO } from '../../../shared/types.ts';
-import { BACKGROUND, communityColor, languageColor, linkColor } from '../palette.ts';
+import type { ColorMode, LayoutResponse, LinkDTO, NodeDTO, ViewMode } from '../../../shared/types.ts';
+import { BACKGROUND, CITY_HOT, cityRampColor, communityColor, greyedColor, languageColor, linkColor } from '../palette.ts';
+import type { CityModel } from '../city/city-model.ts';
 
 export interface SceneStats {
   fps: number;
@@ -43,6 +44,17 @@ const SIZE_MAX = 1;
 const REPULSION_MIN = 0.6;
 const REPULSION_MAX = 3;
 const MAX_LABELS = 14;
+/**
+ * City scale, in metres. Ratios are the webview's (BASE_SCALE 520, HEIGHT 170,
+ * PLATE_STEP 9, MIN_H 2.5, plinth 3): same proportions, 1.7 m across and the tallest
+ * tower at ~0.55 m — readable on a table, not a model railway.
+ */
+const CITY_SIZE = 1.7;
+const CITY_HEIGHT = (170 / 520) * CITY_SIZE;
+const CITY_PLATE_STEP = (9 / 520) * CITY_SIZE;
+const CITY_MIN_H = (2.5 / 520) * CITY_SIZE;
+const CITY_PLINTH = (3 / 520) * CITY_SIZE;
+const CITY_PLATE = (2.4 / 520) * CITY_SIZE;
 // Levels are tuned for a black background: below ~0.4 the colours read as grey noise.
 const EDGE_IDLE = 0.75;
 const EDGE_FOCUS = 1;
@@ -89,6 +101,14 @@ export class GraphScene {
   private repulsion = 1;
   private colorMode: ColorMode = 'community';
   private baseColors = new Float32Array(0);
+  private view: ViewMode = 'cloud';
+  /** The City plan the boxes are currently drawn from (null while in the cloud). */
+  private city: CityModel | null = null;
+  /** Per node w, h, d in metres — only in the city view. */
+  private citySizes: Float32Array | null = null;
+  private cityDecor: THREE.Group | null = null;
+  /** The last layout received, kept so leaving the city restores the cloud without a fetch. */
+  private lastLayout: LayoutResponse | null = null;
 
   private edgePositions = new Float32Array(0);
   private edgeColors = new Float32Array(0);
@@ -248,6 +268,8 @@ export class GraphScene {
     const next = Math.min(SIZE_MAX, Math.max(SIZE_MIN, value));
     if (Math.abs(next - this.nodeScale) < 1e-3) return;
     this.nodeScale = next;
+    // The City has its own metrics: kept for the way back, not applied to the boxes.
+    if (this.view === 'city') return;
     this.applyNodeScale();
     this.updateNodeMatrices();
     this.refreshStyles();
@@ -268,6 +290,7 @@ export class GraphScene {
     const next = Math.min(REPULSION_MAX, Math.max(REPULSION_MIN, value));
     if (Math.abs(next - this.repulsion) < 1e-3) return;
     this.repulsion = next;
+    if (this.view === 'city') return;
     for (let index = 0; index < this.world.length; index += 1) {
       this.world[index] = this.layoutWorld[index] * this.repulsion;
     }
@@ -307,6 +330,7 @@ export class GraphScene {
     this.layoutVersion += 1;
     this.nodes = nodes;
     this.links = links;
+    this.lastLayout = layout;
     this.indexById = new Map(nodes.map((node, index) => [node.id, index]));
     this.neighbours = new Map();
 
@@ -328,6 +352,155 @@ export class GraphScene {
     this.hoverIndex = -1;
     this.selectedIndex = -1;
     this.refreshStyles();
+    // A graph refresh while the City is on screen rebuilds the boxes from the new nodes.
+    if (this.view === 'city' && this.city) this.applyCityGeometry(this.city);
+  }
+
+  get currentView(): ViewMode {
+    return this.view;
+  }
+
+  /**
+   * Switches the scene to the City (one box per file, footprint/height from the plan, colour
+   * from the webview's ramp) or back to the cloud. The same InstancedMesh stays the pick
+   * target, so hover, selection, the ring, the beacon and the labels work in both views.
+   */
+  setCity(model: CityModel | null): void {
+    this.layoutVersion += 1;
+    if (!model) {
+      if (this.view !== 'cloud') this.restoreCloud();
+      return;
+    }
+    this.view = 'city';
+    this.city = model;
+    this.disposeCityDecor();
+    this.applyCityGeometry(model);
+  }
+
+  private applyCityGeometry(model: CityModel): void {
+    const count = this.nodes.length;
+    this.world = new Float32Array(count * 3);
+    this.radii = new Float32Array(count);
+    this.citySizes = new Float32Array(count * 3);
+    let orphans = 0;
+    for (let index = 0; index < count; index += 1) {
+      const rect = model.rectByIndex[index] ?? null;
+      if (!rect) {
+        const angle = orphans * 2.399963;
+        orphans += 1;
+        this.world[index * 3] = Math.cos(angle) * ORPHAN_RADIUS;
+        this.world[index * 3 + 1] = 0;
+        this.world[index * 3 + 2] = Math.sin(angle) * ORPHAN_RADIUS;
+        this.citySizes[index * 3] = 0.02;
+        this.citySizes[index * 3 + 1] = 0.02;
+        this.citySizes[index * 3 + 2] = 0.02;
+        this.radii[index] = 0.01;
+        continue;
+      }
+      const w = Math.max(rect.w * CITY_SIZE, 0.012);
+      const d = Math.max(rect.d * CITY_SIZE, 0.012);
+      const h = Math.max(rect.h * CITY_HEIGHT, CITY_MIN_H);
+      // Nested districts stack: a file's ground is its district's plate altitude.
+      const base = rect.depth * CITY_PLATE_STEP;
+      this.world[index * 3] = (rect.x + rect.w / 2 - 0.5) * CITY_SIZE;
+      this.world[index * 3 + 1] = base + h / 2;
+      this.world[index * 3 + 2] = (rect.z + rect.d / 2 - 0.5) * CITY_SIZE;
+      this.citySizes[index * 3] = w;
+      this.citySizes[index * 3 + 1] = h;
+      this.citySizes[index * 3 + 2] = d;
+      this.radii[index] = Math.max(w, d) * 0.5;
+    }
+    this.applyColors();
+    this.buildNodes();
+    this.buildCityDecor(model);
+    this.hoverIndex = -1;
+    this.selectedIndex = -1;
+    this.ring.visible = false;
+    if (this.edgeMesh) this.edgeMesh.visible = false;
+    this.refreshStyles();
+    this.frameDefault();
+  }
+
+  private restoreCloud(): void {
+    this.view = 'cloud';
+    this.city = null;
+    this.citySizes = null;
+    this.disposeCityDecor();
+    const count = this.nodes.length;
+    this.layoutWorld = new Float32Array(count * 3);
+    this.world = new Float32Array(count * 3);
+    if (this.lastLayout) this.applyPositions(this.lastLayout);
+    this.radii = new Float32Array(count);
+    this.radii.set(this.baseRadii);
+    this.applyNodeScale();
+    this.applyColors();
+    this.buildNodes();
+    this.buildEdges();
+    if (this.edgeMesh) this.edgeMesh.visible = true;
+    this.hoverIndex = -1;
+    this.selectedIndex = -1;
+    this.ring.visible = false;
+    this.refreshStyles();
+    this.frameDefault();
+  }
+
+  /** Plinth + district plates: the ground the buildings stand on, as in the webview. */
+  private buildCityDecor(model: CityModel): void {
+    this.disposeCityDecor();
+    const group = new THREE.Group();
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(CITY_SIZE * 1.04, CITY_PLINTH, CITY_SIZE * 1.04),
+      new THREE.MeshLambertMaterial({ color: '#11161c' }),
+    );
+    plinth.position.y = -CITY_PLINTH / 2;
+    group.add(plinth);
+
+    const districts = model.plan.districts;
+    if (districts.length > 0) {
+      const plates = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshLambertMaterial({ color: '#ffffff' }),
+        districts.length,
+      );
+      plates.frustumCulled = false;
+      const dummy = new THREE.Object3D();
+      // Webview: district plate = layerColour × 0.34 — a dark slate, never a signal colour.
+      const plateColor = new THREE.Color('#546e7a').multiplyScalar(0.34);
+      districts.forEach((district, index) => {
+        dummy.position.set(
+          (district.x + district.w / 2 - 0.5) * CITY_SIZE,
+          district.depth * CITY_PLATE_STEP - CITY_PLATE / 2,
+          (district.z + district.d / 2 - 0.5) * CITY_SIZE,
+        );
+        dummy.scale.set(
+          Math.max(district.w * CITY_SIZE, 0.02),
+          CITY_PLATE,
+          Math.max(district.d * CITY_SIZE, 0.02),
+        );
+        dummy.updateMatrix();
+        plates.setMatrixAt(index, dummy.matrix);
+        plates.setColorAt(index, plateColor);
+      });
+      plates.instanceMatrix.needsUpdate = true;
+      if (plates.instanceColor) plates.instanceColor.needsUpdate = true;
+      group.add(plates);
+    }
+
+    this.rig.add(group);
+    this.cityDecor = group;
+  }
+
+  private disposeCityDecor(): void {
+    if (!this.cityDecor) return;
+    this.cityDecor.removeFromParent();
+    this.cityDecor.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(material)) material.forEach((entry) => entry.dispose());
+      else material?.dispose();
+    });
+    this.cityDecor = null;
   }
 
   get currentColorMode(): ColorMode {
@@ -345,16 +518,31 @@ export class GraphScene {
   private applyColors(): void {
     this.baseColors = new Float32Array(this.nodes.length * 3);
     const color = new THREE.Color();
-    this.nodes.forEach((node, index) => {
-      color.set(
-        this.colorMode === 'community'
-          ? communityColor(node.community)
-          : languageColor(node.language),
-      );
-      this.baseColors[index * 3] = color.r;
-      this.baseColors[index * 3 + 1] = color.g;
-      this.baseColors[index * 3 + 2] = color.b;
-    });
+    if (this.view === 'city' && this.city) {
+      const model = this.city;
+      this.nodes.forEach((_node, index) => {
+        const rect = model.rectByIndex[index] ?? null;
+        // Webview: t = ((h - 0.12) / 0.88) × 0.66 into the ramp; the top band is the only red.
+        const ramp = cityRampColor(rect ? ((rect.h - 0.12) / 0.88) * 0.66 : 0);
+        const hot = rect ? model.hot.has(rect.id) : false;
+        const kind = model.kindByIndex[index] ?? 'code';
+        color.set(kind === 'code' ? (hot ? CITY_HOT : ramp) : greyedColor(ramp));
+        this.baseColors[index * 3] = color.r;
+        this.baseColors[index * 3 + 1] = color.g;
+        this.baseColors[index * 3 + 2] = color.b;
+      });
+    } else {
+      this.nodes.forEach((node, index) => {
+        color.set(
+          this.colorMode === 'community'
+            ? communityColor(node.community)
+            : languageColor(node.language),
+        );
+        this.baseColors[index * 3] = color.r;
+        this.baseColors[index * 3 + 1] = color.g;
+        this.baseColors[index * 3 + 2] = color.b;
+      });
+    }
     // The live colour buffer is rebuilt from baseColors in refreshStyles; the mesh only
     // exists once setData has run.
     if (this.nodeMesh) this.refreshStyles();
@@ -377,8 +565,14 @@ export class GraphScene {
   /** Desktop framing of the cloud. In XR the headset owns the camera; the rig recentres. */
   frameDefault(): void {
     if (this.presenting) return;
-    this.controls.target.set(0, 0, 0);
-    this.camera.position.set(1.9, 1.5, 1.9);
+    if (this.view === 'city') {
+      // Far enough that the whole plinth fits, high enough to read the relief.
+      this.controls.target.set(0, 0.14, 0);
+      this.camera.position.set(2.0, 1.75, 2.0);
+    } else {
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(1.9, 1.5, 1.9);
+    }
     this.controls.update();
   }
 
@@ -460,7 +654,9 @@ export class GraphScene {
     // Detail 1 (80 triangles) and not 0 (20): at 2–4 cm from the eye a raw icosahedron
     // reads as a chipped pebble, which is most of what "the VR render looks messy" was
     // about. It is still one instanced draw call and 24 k triangles for 300 files.
-    const geometry = new THREE.IcosahedronGeometry(1, 1);
+    // In the City the instance is a unit box, scaled per building by updateNodeMatrices.
+    const geometry =
+      this.view === 'city' ? new THREE.BoxGeometry(1, 1, 1) : new THREE.IcosahedronGeometry(1, 1);
     const material = new THREE.MeshLambertMaterial({});
     const mesh = new THREE.InstancedMesh(geometry, material, this.nodes.length);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -476,14 +672,18 @@ export class GraphScene {
     const mesh = this.nodeMesh;
     if (!mesh) return;
     const dummy = new THREE.Object3D();
+    const citySizes = this.view === 'city' ? this.citySizes : null;
     this.nodes.forEach((_node, index) => {
       dummy.position.set(
         this.world[index * 3],
         this.world[index * 3 + 1],
         this.world[index * 3 + 2],
       );
-      const radius = this.radii[index];
-      dummy.scale.setScalar(radius);
+      if (citySizes) {
+        dummy.scale.set(citySizes[index * 3], citySizes[index * 3 + 1], citySizes[index * 3 + 2]);
+      } else {
+        dummy.scale.setScalar(this.radii[index]);
+      }
       dummy.updateMatrix();
       mesh.setMatrixAt(index, dummy.matrix);
     });
@@ -747,13 +947,25 @@ export class GraphScene {
 
     if (this.selectedIndex >= 0) {
       const index = this.selectedIndex;
-      this.ring.position.set(
-        this.world[index * 3],
-        this.world[index * 3 + 1],
-        this.world[index * 3 + 2],
-      );
-      this.ring.quaternion.copy(this.activeCamera().quaternion);
-      this.ring.scale.setScalar(this.radii[index] * 2.4);
+      if (this.view === 'city' && this.citySizes) {
+        // City: a flat ring on the plate around the tower's base — billboarding a ring
+        // around a 40 cm box buries it in the façade.
+        this.ring.position.set(
+          this.world[index * 3],
+          this.world[index * 3 + 1] - this.citySizes[index * 3 + 1] / 2 + 0.003,
+          this.world[index * 3 + 2],
+        );
+        this.ring.rotation.set(-Math.PI / 2, 0, 0);
+        this.ring.scale.setScalar(this.radii[index] * 2.1);
+      } else {
+        this.ring.position.set(
+          this.world[index * 3],
+          this.world[index * 3 + 1],
+          this.world[index * 3 + 2],
+        );
+        this.ring.quaternion.copy(this.activeCamera().quaternion);
+        this.ring.scale.setScalar(this.radii[index] * 2.4);
+      }
     }
 
     if (!presenting) this.controls.update();

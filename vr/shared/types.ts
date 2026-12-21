@@ -60,6 +60,9 @@ export interface GraphResponse {
   confidence: number;
 }
 
+/** The two renderings of the same graph. */
+export type ViewMode = 'cloud' | 'city';
+
 /** How the files are coloured: Louvain communities (webview default) or language. */
 export type ColorMode = 'community' | 'language';
 

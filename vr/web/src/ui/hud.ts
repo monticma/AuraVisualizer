@@ -1,7 +1,8 @@
-import type { ColorMode, HotspotDTO, MetaResponse } from '../../../shared/types.ts';
+import type { ColorMode, HotspotDTO, MetaResponse, ViewMode } from '../../../shared/types.ts';
 import { languageColor } from '../palette.ts';
 
 export interface HudHandlers {
+  onView: (view: ViewMode) => void;
   onColorMode: (mode: ColorMode) => void;
   onNodeSize: (value: number) => void;
   onRepulsion: (value: number) => void;
@@ -12,6 +13,7 @@ export interface HudHandlers {
 }
 
 export interface HudView {
+  view?: ViewMode;
   colorMode?: ColorMode;
   nodeSize?: number;
   repulsion?: number;
@@ -55,6 +57,21 @@ export function createHud(
     </div>
 
     <section class="hud-section">
+      <div class="hud-label">Vue</div>
+      <div class="seg" data-role="view">
+        <button type="button" data-view-mode="cloud" class="on" title="Nuage de nœuds — le rendu d'origine">Nuage</button>
+        <button type="button" data-view-mode="city" title="City : un immeuble par fichier, quartiers = dossiers">City</button>
+      </div>
+    </section>
+
+    <section class="hud-section" data-view="city">
+      <div class="hud-label">City</div>
+      <div class="hud-note">Hauteur = complexité cognitive, empreinte = lignes, quartiers = dossiers. Les fichiers non-code sont grisés.</div>
+      <div class="ramp" aria-hidden="true"></div>
+      <div class="ramp-scale"><span>simple</span><span>rouge = plus hauts</span><span>complexe</span></div>
+    </section>
+
+    <section class="hud-section" data-view="cloud">
       <div class="hud-label">Couleur</div>
       <select data-role="color" title="Coloration des nœuds, comme le sélecteur de la webview">
         <option value="community" selected>Communautés</option>
@@ -62,7 +79,7 @@ export function createHud(
       </select>
     </section>
 
-    <section class="hud-section">
+    <section class="hud-section" data-view="cloud">
       <div class="hud-label">Taille des nœuds</div>
       <select data-role="size" title="Grosseur des sphères, sans toucher aux distances">
         <option value="0.5">minuscules · ×0,5</option>
@@ -74,7 +91,7 @@ export function createHud(
       </select>
     </section>
 
-    <section class="hud-section">
+    <section class="hud-section" data-view="cloud">
       <div class="hud-label">Répulsion</div>
       <select data-role="repulsion" title="Écartement réel des nœuds : étire le graphe sans grossir les sphères">
         <option value="0.6">tassé · ×0,6</option>
@@ -88,7 +105,7 @@ export function createHud(
       </select>
     </section>
 
-    <section class="hud-section">
+    <section class="hud-section" data-view="cloud">
       <div class="hud-label">Arêtes</div>
       <div class="types">
         ${meta.edgeTypes
@@ -115,7 +132,7 @@ export function createHud(
       </label>
     </section>
 
-    <section class="hud-section">
+    <section class="hud-section" data-view="cloud">
       <div class="hud-label">Langages</div>
       <div class="legend">
         ${meta.languages
@@ -155,6 +172,11 @@ export function createHud(
       </ol>
     </section>
   `;
+
+  const viewButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-view-mode]')];
+  for (const button of viewButtons) {
+    button.addEventListener('click', () => handlers.onView(button.dataset.viewMode as ViewMode));
+  }
 
   const color = root.querySelector<HTMLSelectElement>('[data-role="color"]');
   color?.addEventListener('change', () => handlers.onColorMode(color.value as ColorMode));
@@ -205,6 +227,12 @@ export function createHud(
       }
     },
     setView(view: HudView) {
+      if (view.view) {
+        root.classList.toggle('view-city', view.view === 'city');
+        for (const button of viewButtons) {
+          button.classList.toggle('on', button.dataset.viewMode === view.view);
+        }
+      }
       if (view.colorMode && color) color.value = view.colorMode;
       if (view.nodeSize !== undefined && size) size.value = String(view.nodeSize);
       if (view.repulsion !== undefined && repulsion) repulsion.value = String(view.repulsion);
