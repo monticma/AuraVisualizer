@@ -6,7 +6,8 @@ import * as THREE from 'three';
  * needed and why the camera never moves on its own.
  */
 
-export const SNAP_ANGLE = Math.PI / 6; // 30°, the comfort default.
+/** Right stick: continuous turn, quantised to one degree by the caller. */
+export const TURN_STEP = Math.PI / 180;
 
 const DEFAULT_DISTANCE = 1.25;
 const DEFAULT_HEIGHT = 0.85;
@@ -95,10 +96,13 @@ export class TableRig {
     this.placeRelativeToHead();
   }
 
-  /** Right stick left/right: 30° snap turn around the viewer, never continuous rotation. */
-  snapTurn(direction: number): void {
-    if (direction === 0) return;
-    const delta = SNAP_ANGLE * Math.sign(direction);
+  /**
+   * Right stick left/right: turns the graph around the viewer. Called with one-degree
+   * steps (the stick handler quantises) so the cloud rotates smoothly instead of jumping
+   * 30° at a time — a snap large enough to lose the node you were looking at.
+   */
+  rotate(delta: number): void {
+    if (delta === 0) return;
     const offset = this.group.position.clone().sub(this.head);
     offset.y = 0;
     offset.applyAxisAngle(Y_AXIS, delta);

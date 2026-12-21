@@ -27,9 +27,9 @@ const CARD_WRIST_LIFT = 0.085;
 
 const CONFIDENCES = [0, 0.5, 0.8];
 /** Node radius multipliers: what the webview calls "Node size". */
-const SIZES = [0.6, 0.8, 1, 1.3, 1.7, 2.2];
+const SIZES = [0.5, 0.6, 0.7, 0.8, 0.9, 1];
 /** Layout repulsion multipliers: what the webview calls "Spread". */
-const SPREADS = [0.6, 0.8, 1, 1.2, 1.5, 1.8];
+const SPREADS = [0.6, 0.8, 1, 1.3, 1.6, 2, 2.5, 3];
 const COLOR_MODES: ColorMode[] = ['community', 'language'];
 const COLOR_LABELS: Record<ColorMode, string> = {
   community: 'Communautés',
@@ -124,7 +124,7 @@ export function createXr(options: XrOptions): XrExperience {
     onDolly: (axis, dt) => rig.dolly(axis, dt),
     onScale: (axis, dt) => rig.scaleBy(axis, dt),
     onRaise: (axis, dt) => rig.raise(axis, dt),
-    onSnap: (direction) => rig.snapTurn(direction),
+    onTurn: (delta) => rig.rotate(delta),
     onButtonA: () => toggleLabels(),
     onButtonB: () => {
       if (card.visible) card.hide();

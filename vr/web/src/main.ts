@@ -117,8 +117,8 @@ async function boot(): Promise<void> {
   );
 
   const hotspots = await api.fetchHotspots(8);
-  state.nodeSize = readSetting(SIZE_KEY, 0.6, 2.2);
-  state.repulsion = readSetting(REPULSION_KEY, 0.6, 1.8);
+  state.nodeSize = readSetting(SIZE_KEY, 0.5, 1);
+  state.repulsion = readSetting(REPULSION_KEY, 0.6, 3);
   state.colorMode = readColorMode();
 
   const xrState: XrState = {

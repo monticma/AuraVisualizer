@@ -9,8 +9,10 @@ import type { WristMenu } from './wrist-menu.ts';
  * 2/3, A/X and B/Y on buttons 4 and 5.
  */
 
-const SNAP_THRESHOLD = 0.7;
-const SNAP_RELEASE = 0.3;
+/** Right stick: continuous turn, 90°/s at full deflection, emitted in 1° steps. */
+const TURN_SPEED = Math.PI * 0.5;
+const TURN_STEP = Math.PI / 180;
+const TURN_DEADZONE = 0.15;
 const RAY_LENGTH = 3;
 const RAY_RADIUS = 0.0016;
 
@@ -26,7 +28,7 @@ export interface XrInputHandlers {
   onDolly: (axis: number, dt: number) => void;
   onScale: (axis: number, dt: number) => void;
   onRaise: (axis: number, dt: number) => void;
-  onSnap: (direction: number) => void;
+  onTurn: (deltaRadians: number) => void;
   onButtonA: () => void;
   onButtonB: () => void;
 }
@@ -37,7 +39,8 @@ interface HandState {
   ray: THREE.Mesh;
   hand: Hand;
   squeezing: boolean;
-  snapLatched: boolean;
+  /** Leftover angle below one degree, carried to the next frame. */
+  turnAccum: number;
   buttons: { a: boolean; b: boolean };
   hoverNode: number;
   menuRow: number;
@@ -123,7 +126,7 @@ export class XrInput {
         ray,
         hand: index === 0 ? 'left' : 'right',
         squeezing: false,
-        snapLatched: false,
+        turnAccum: 0,
         buttons: { a: false, b: false },
         hoverNode: -1,
         menuRow: -1,
@@ -300,11 +303,19 @@ export class XrInput {
         else this.handlers.onDolly(-y, dt);
       } else {
         this.handlers.onRaise(-y, dt);
-        if (Math.abs(x) > SNAP_THRESHOLD && !hand.snapLatched) {
-          hand.snapLatched = true;
-          this.handlers.onSnap(Math.sign(x));
-        } else if (Math.abs(x) < SNAP_RELEASE) {
-          hand.snapLatched = false;
+        // Turn in one-degree steps: the stick drives a speed, the accumulator only
+        // releases whole degrees, so the cloud rotates smoothly instead of snapping 30°
+        // at a time (and the dolly that follows keeps pointing where you look).
+        const turn = Math.abs(x) > TURN_DEADZONE ? x : 0;
+        if (turn === 0) {
+          hand.turnAccum = 0;
+        } else {
+          hand.turnAccum += turn * TURN_SPEED * dt;
+          const steps = Math.trunc(hand.turnAccum / TURN_STEP);
+          if (steps !== 0) {
+            hand.turnAccum -= steps * TURN_STEP;
+            this.handlers.onTurn(steps * TURN_STEP);
+          }
         }
       }
 

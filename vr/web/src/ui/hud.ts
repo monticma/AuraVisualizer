@@ -65,12 +65,12 @@ export function createHud(
     <section class="hud-section">
       <div class="hud-label">Taille des nœuds</div>
       <select data-role="size" title="Grosseur des sphères, sans toucher aux distances">
+        <option value="0.5">minuscules · ×0,5</option>
         <option value="0.6">très petits · ×0,6</option>
-        <option value="0.8">petits · ×0,8</option>
+        <option value="0.7">petits · ×0,7</option>
+        <option value="0.8">réduits · ×0,8</option>
+        <option value="0.9">presque · ×0,9</option>
         <option value="1" selected>normaux · ×1</option>
-        <option value="1.3">gros · ×1,3</option>
-        <option value="1.7">très gros · ×1,7</option>
-        <option value="2.2">énormes · ×2,2</option>
       </select>
     </section>
 
@@ -80,9 +80,11 @@ export function createHud(
         <option value="0.6">tassé · ×0,6</option>
         <option value="0.8">dense · ×0,8</option>
         <option value="1" selected>normal · ×1</option>
-        <option value="1.2">aéré · ×1,2</option>
-        <option value="1.5">large · ×1,5</option>
-        <option value="1.8">très large · ×1,8</option>
+        <option value="1.3">aéré · ×1,3</option>
+        <option value="1.6">large · ×1,6</option>
+        <option value="2">très large · ×2</option>
+        <option value="2.5">immense · ×2,5</option>
+        <option value="3">maximum · ×3</option>
       </select>
     </section>
 

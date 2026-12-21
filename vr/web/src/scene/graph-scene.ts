@@ -30,8 +30,9 @@ const NODE_MAX = 0.04;
  * drawn, nothing else: the spacing between files is a property of the layout (the repulsion
  * knob), and mixing the two is what makes a graph impossible to read.
  */
-const SIZE_MIN = 0.6;
-const SIZE_MAX = 2.2;
+const SIZE_MIN = 0.5;
+// Above 1 the spheres read as balloons and hide their neighbours.
+const SIZE_MAX = 1;
 /**
  * Repulsion multiplier, applied to the distances themselves. It is **not** a layout
  * parameter: the layout is normalised onto the table, and scaling every force by the same
@@ -40,7 +41,7 @@ const SIZE_MAX = 2.2;
  * the files in metres is stretching their positions here, with the node radii untouched.
  */
 const REPULSION_MIN = 0.6;
-const REPULSION_MAX = 1.8;
+const REPULSION_MAX = 3;
 const MAX_LABELS = 14;
 // Levels are tuned for a black background: below ~0.4 the colours read as grey noise.
 const EDGE_IDLE = 0.75;
