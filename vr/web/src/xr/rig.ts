@@ -78,22 +78,38 @@ export class TableRig {
     return this.height;
   }
 
-  /** Left stick: the table comes to you; nothing moves around you. */
+  /**
+   * Left stick: the cloud comes to you or moves away, along the line that actually joins
+   * the viewer to it.
+   *
+   * The direction is read from the group's **position**, never from `group.rotation.y`:
+   * a grip turn rotates the cloud in place, so its own yaw no longer says where it
+   * stands. Rebuilding the position from that yaw (what this used to do) made the cloud
+   * jump sideways by the grip angle the first time the stick moved after a rotation,
+   * then dolly normally.
+   */
   dolly(axis: number, dt: number): void {
     if (axis === 0) return;
-    this.distance = THREE.MathUtils.clamp(
-      this.distance - axis * DOLLY_SPEED * dt,
+    const dx = this.group.position.x - this.head.x;
+    const dz = this.group.position.z - this.head.z;
+    const length = Math.hypot(dx, dz);
+    // Degenerate case: the cloud is on the viewer; fall back to its own yaw.
+    const ux = length > 1e-4 ? dx / length : Math.sin(this.group.rotation.y);
+    const uz = length > 1e-4 ? dz / length : Math.cos(this.group.rotation.y);
+    const next = THREE.MathUtils.clamp(
+      (length > 1e-4 ? length : this.distance) - axis * DOLLY_SPEED * dt,
       DOLLY_MIN,
       DOLLY_MAX,
     );
-    this.placeRelativeToHead();
+    this.group.position.set(this.head.x + ux * next, this.height, this.head.z + uz * next);
+    this.distance = next;
   }
 
-  /** Right stick up/down: the table rises or sinks. */
+  /** Right stick up/down: the cloud rises or sinks — nothing horizontal moves. */
   raise(axis: number, dt: number): void {
     if (axis === 0) return;
     this.height = THREE.MathUtils.clamp(this.height + axis * HEIGHT_SPEED * dt, HEIGHT_MIN, HEIGHT_MAX);
-    this.placeRelativeToHead();
+    this.group.position.y = this.height;
   }
 
   /**
@@ -148,10 +164,4 @@ export class TableRig {
     this.group.scale.setScalar(THREE.MathUtils.clamp(scale, SCALE_MIN, SCALE_MAX));
   }
 
-  private placeRelativeToHead(): void {
-    const yaw = this.group.rotation.y;
-    const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-    this.group.position.copy(this.head).addScaledVector(forward, this.distance);
-    this.group.position.y = this.height;
-  }
 }
