@@ -1,11 +1,6 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
-import type {
-  FileDetailResponse,
-  HotspotDTO,
-  LayoutMetric,
-  LayoutMode,
-} from '../../../shared/types.ts';
+import type { ColorMode, FileDetailResponse, HotspotDTO } from '../../../shared/types.ts';
 import {
   fitLabelsDetailed,
   type LabelCandidate,
@@ -35,27 +30,25 @@ const CONFIDENCES = [0, 0.5, 0.8];
 const SIZES = [0.6, 0.8, 1, 1.3, 1.7, 2.2];
 /** Layout repulsion multipliers: what the webview calls "Spread". */
 const SPREADS = [0.6, 0.8, 1, 1.2, 1.5, 1.8];
-const METRICS: LayoutMetric[] = ['complexity', 'cognitive', 'lines'];
-const METRIC_LABELS: Record<LayoutMetric, string> = {
-  complexity: 'Complexité',
-  cognitive: 'Cognitive',
-  lines: 'Lignes',
+const COLOR_MODES: ColorMode[] = ['community', 'language'];
+const COLOR_LABELS: Record<ColorMode, string> = {
+  community: 'Communautés',
+  language: 'Langage',
 };
 
 export interface XrState {
-  mode: LayoutMode;
-  metric: LayoutMetric;
   confidence: number;
   labels: boolean;
   /** Node radius multiplier. */
   nodeSize: number;
   /** Layout repulsion multiplier (a real recompute, not a scale). */
   repulsion: number;
+  /** Community (webview default) or language. */
+  colorMode: ColorMode;
 }
 
 export interface XrHandlers {
-  onMode: (mode: LayoutMode) => void;
-  onMetric: (metric: LayoutMetric) => void;
+  onColorMode: (mode: ColorMode) => void;
   onNodeSize: (value: number) => void;
   onRepulsion: (value: number) => void;
   onConfidence: (value: number) => void;
@@ -243,8 +236,7 @@ export function createXr(options: XrOptions): XrExperience {
     const confidenceLabel =
       state.confidence === 0 ? 'toutes' : `≥ ${state.confidence.toFixed(1)}`;
     return [
-      { id: 'mode', label: 'Vue', value: state.mode === 'relief' ? 'Relief' : 'Constellation' },
-      { id: 'metric', label: 'Hauteur', value: METRIC_LABELS[state.metric] },
+      { id: 'color', label: 'Couleur', value: COLOR_LABELS[state.colorMode] },
       { id: 'size', label: 'Taille', value: `×${state.nodeSize}` },
       { id: 'spread', label: 'Répulsion', value: `×${state.repulsion}` },
       { id: 'confidence', label: 'Confiance', value: confidenceLabel },
@@ -274,15 +266,10 @@ export function createXr(options: XrOptions): XrExperience {
       return;
     }
     switch (id) {
-      case 'mode': {
-        state.mode = state.mode === 'relief' ? 'constellation' : 'relief';
-        handlers.onMode(state.mode);
-        break;
-      }
-      case 'metric': {
-        const index = METRICS.indexOf(state.metric);
-        state.metric = METRICS[(index + 1) % METRICS.length];
-        handlers.onMetric(state.metric);
+      case 'color': {
+        const index = COLOR_MODES.indexOf(state.colorMode);
+        state.colorMode = COLOR_MODES[(index + 1) % COLOR_MODES.length] ?? 'community';
+        handlers.onColorMode(state.colorMode);
         break;
       }
       case 'size': {
@@ -522,7 +509,7 @@ export function createXr(options: XrOptions): XrExperience {
    * tracked, so the card still exists even with a hand asleep.
    */
   function dockedCardAnchor(out: THREE.Vector3): THREE.Vector3 {
-    out.set(-scene.tableHalf * 1.2, 0.26, 0);
+    out.set(-scene.cloudHalf * 1.2, 0.26, 0);
     return scene.rig.localToWorld(out);
   }
 

@@ -1,4 +1,4 @@
-import type { LayoutMetric, LayoutMode } from '../../shared/types.ts';
+import type { ColorMode } from '../../shared/types.ts';
 import * as api from './data/api.ts';
 import { GraphScene, type SceneStats } from './scene/graph-scene.ts';
 import { showDetail } from './ui/detail.ts';
@@ -18,8 +18,7 @@ if (!canvas || !labelLayer || !hudRoot || !detailRoot || !diagRoot || !overlay |
 }
 
 const state = {
-  mode: 'relief' as LayoutMode,
-  metric: 'complexity' as LayoutMetric,
+  colorMode: 'community' as ColorMode,
   nodeSize: 1,
   repulsion: 1,
   types: new Set<string>(),
@@ -38,6 +37,7 @@ const isNetworkError = (error: unknown): boolean =>
 /** Two tastes, not properties of the repository: they stay on this machine. */
 const SIZE_KEY = 'auravr.nodeSize';
 const REPULSION_KEY = 'auravr.repulsion';
+const COLOR_KEY = 'auravr.colorMode';
 
 function readSetting(key: string, min: number, max: number): number {
   try {
@@ -53,6 +53,22 @@ function writeSetting(key: string, value: number): void {
     window.localStorage.setItem(key, String(value));
   } catch {
     // Private mode: the control still works for this session.
+  }
+}
+
+function readColorMode(): ColorMode {
+  try {
+    return window.localStorage.getItem(COLOR_KEY) === 'language' ? 'language' : 'community';
+  } catch {
+    return 'community';
+  }
+}
+
+function writeColorMode(mode: ColorMode): void {
+  try {
+    window.localStorage.setItem(COLOR_KEY, mode);
+  } catch {
+    // Private mode.
   }
 }
 
@@ -103,14 +119,14 @@ async function boot(): Promise<void> {
   const hotspots = await api.fetchHotspots(8);
   state.nodeSize = readSetting(SIZE_KEY, 0.6, 2.2);
   state.repulsion = readSetting(REPULSION_KEY, 0.6, 1.8);
+  state.colorMode = readColorMode();
 
   const xrState: XrState = {
-    mode: state.mode,
-    metric: state.metric,
     confidence: state.confidence,
     labels: true,
     nodeSize: state.nodeSize,
     repulsion: state.repulsion,
+    colorMode: state.colorMode,
   };
   let xr: XrExperience | null = null;
 
@@ -123,17 +139,12 @@ async function boot(): Promise<void> {
   };
 
   const hud = createHud(hudRoot!, meta.data, hotspots.data, {
-    onMode: (mode) => {
-      state.mode = mode;
-      xrState.mode = mode;
-      xr?.updateState({ mode });
-      void refreshLayout().catch(() => undefined);
-    },
-    onMetric: (metric) => {
-      state.metric = metric;
-      xrState.metric = metric;
-      xr?.updateState({ metric });
-      void refreshLayout().catch(() => undefined);
+    onColorMode: (mode) => {
+      state.colorMode = mode;
+      xrState.colorMode = mode;
+      writeColorMode(mode);
+      scene.setColorMode(mode);
+      xr?.updateState({ colorMode: mode });
     },
     onNodeSize: (value) => {
       state.nodeSize = value;
@@ -170,7 +181,11 @@ async function boot(): Promise<void> {
     onHotspot: (id) => select(id),
   });
   // The stored settings are read before the panel exists, so mirror them once here.
-  hud.setView({ nodeSize: state.nodeSize, repulsion: state.repulsion });
+  hud.setView({
+    colorMode: state.colorMode,
+    nodeSize: state.nodeSize,
+    repulsion: state.repulsion,
+  });
 
   scene = new GraphScene(canvas!, labelLayer!, {
     onHover: () => undefined,
@@ -198,24 +213,6 @@ async function boot(): Promise<void> {
 
   detailRoot!.addEventListener('detail-close', () => scene.selectNode(-1));
 
-  async function refreshLayout(): Promise<void> {
-    hud.setBusy(true);
-    try {
-      const layout = await api.fetchLayout(state.mode, state.metric);
-      state.layoutHash = layout.data.hash;
-      state.layoutCached = layout.data.cached;
-      state.layoutMs = layout.data.ms;
-      scene.setLayout(layout.data);
-      xr?.refresh();
-      scene.setModeCamera(state.mode);
-    } catch (error) {
-      reportConnectionError(error);
-      throw error;
-    } finally {
-      hud.setBusy(false);
-    }
-  }
-
   async function refreshGraph(): Promise<void> {
     hud.setBusy(true);
     try {
@@ -233,7 +230,7 @@ async function boot(): Promise<void> {
 
   let [graph, layout] = await Promise.all([
     api.fetchGraph(state.types, state.confidence),
-    api.fetchLayout(state.mode, state.metric),
+    api.fetchLayout(),
   ]);
 
   // Aura can finish an analysis between the two requests. Mixing revisions leaves nodes with
@@ -242,7 +239,7 @@ async function boot(): Promise<void> {
     console.info('[auravr] graph/layout revision mismatch — refetching');
     [graph, layout] = await Promise.all([
       api.fetchGraph(state.types, state.confidence),
-      api.fetchLayout(state.mode, state.metric),
+      api.fetchLayout(),
     ]);
   }
 
@@ -252,9 +249,10 @@ async function boot(): Promise<void> {
   state.layoutMs = layout.data.ms;
 
   scene.setData(graph.data.nodes, graph.data.links, layout.data);
+  scene.setColorMode(state.colorMode);
   scene.setNodeScale(state.nodeSize);
   scene.setRepulsion(state.repulsion);
-  scene.setModeCamera(state.mode);
+  scene.frameDefault();
   renderDiag(scene.formatStats());
 
   xr = createXr({
@@ -263,17 +261,12 @@ async function boot(): Promise<void> {
     projectName: meta.data.projectName,
     state: xrState,
     handlers: {
-      onMode: (mode) => {
-        state.mode = mode;
-        xrState.mode = mode;
-        hud.setView({ mode });
-        void refreshLayout().catch(() => undefined);
-      },
-      onMetric: (metric) => {
-        state.metric = metric;
-        xrState.metric = metric;
-        hud.setView({ metric });
-        void refreshLayout().catch(() => undefined);
+      onColorMode: (mode) => {
+        state.colorMode = mode;
+        xrState.colorMode = mode;
+        hud.setView({ colorMode: mode });
+        writeColorMode(mode);
+        scene.setColorMode(mode);
       },
       onNodeSize: (value) => {
         state.nodeSize = value;

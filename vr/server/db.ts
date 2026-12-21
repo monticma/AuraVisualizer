@@ -17,6 +17,7 @@ import type {
   SearchHit,
   SymbolDTO,
 } from '../shared/types.ts';
+import { detectCommunities } from './communities.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -255,6 +256,17 @@ export class SnapshotDb {
           confidence: num(row.confidence, 1),
         }))
       : [];
+    // Communities are computed once per snapshot from the code-only graph, exactly like
+    // the VS Code panel does, and attached to the nodes so both views colour the same
+    // clusters.
+    const communities = detectCommunities(
+      nodes.map((node) => ({ id: node.id, language: node.language })),
+      links.map((link) => ({ source: link.source, target: link.target, type: link.type })),
+    );
+    for (const node of nodes) {
+      const id = communities.get(node.id);
+      if (id !== undefined) node.community = id;
+    }
     const byId = new Map(nodes.map((node) => [node.id, node]));
     this.cache = { nodes, links, byId };
     return this.cache;

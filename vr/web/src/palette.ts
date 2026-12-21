@@ -60,3 +60,22 @@ export function languageColor(language: string): string {
 export function linkColor(type: string): string {
   return LINK_COLORS[type] ?? FALLBACK_LINK;
 }
+
+/**
+ * Community palette — the same 16 colours as `GROUP_COLORS` in the webview, in the same
+ * order, so a community is the same colour in VS Code and in the headset.
+ */
+const COMMUNITY_COLORS = [
+  '#ef5350', '#ab47bc', '#42a5f5', '#26a69a',
+  '#66bb6a', '#ffa726', '#ec407a', '#7e57c2',
+  '#29b6f6', '#26c6da', '#9ccc65', '#ffca28',
+  '#8d6e63', '#78909c', '#5c6bc0', '#d4e157',
+];
+
+/** Documents have no community, and neither do files the Louvain pass left alone. */
+export const FALLBACK_COMMUNITY = '#8d9bab';
+
+export function communityColor(community: number | undefined): string {
+  if (community === undefined || community === null) return FALLBACK_COMMUNITY;
+  return COMMUNITY_COLORS[community % COMMUNITY_COLORS.length];
+}

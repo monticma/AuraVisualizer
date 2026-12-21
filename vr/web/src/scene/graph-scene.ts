@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { LayoutResponse, LinkDTO, NodeDTO } from '../../../shared/types.ts';
-import { BACKGROUND, linkColor, languageColor } from '../palette.ts';
+import type { ColorMode, LayoutResponse, LinkDTO, NodeDTO } from '../../../shared/types.ts';
+import { BACKGROUND, communityColor, languageColor, linkColor } from '../palette.ts';
 
 export interface SceneStats {
   fps: number;
@@ -19,9 +19,10 @@ export interface SceneHandlers {
   onFrame?: (dt: number, frame: XRFrame | null) => void;
 }
 
-/** Metres: the graph lives on a 1.8 m wide table. */
-const TABLE_HALF = 0.9;
-const HEIGHT_SCALE = 0.95;
+/** Metres: the cloud lives in a ~2.2 m sphere in front of the user. */
+const CLOUD_HALF = 0.9;
+/** Where an orphan (no position in the layout) is parked, in metres from the centre. */
+const ORPHAN_RADIUS = 0.6;
 const NODE_MIN = 0.012;
 const NODE_MAX = 0.04;
 /**
@@ -46,46 +47,9 @@ const EDGE_IDLE = 0.75;
 const EDGE_FOCUS = 1;
 const EDGE_DIMMED = 0.45;
 const NODE_DIMMED = 0.4;
-const RELIEF_ORPHAN_Y = 0.05;
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
-/**
- * Soft radial halo under the graph. It is slightly lighter than the void, which is the only
- * way to read as "ground" on a black background, and it stops at the graph's real extent so
- * the eye gets a scale reference that is honest.
- */
-function createContactShadow(radius: number): THREE.Mesh {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-    gradient.addColorStop(0, 'rgba(30, 50, 72, 0.62)');
-    gradient.addColorStop(0.55, 'rgba(16, 28, 40, 0.34)');
-    gradient.addColorStop(1, 'rgba(8, 14, 20, 0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, size, size);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(radius * 2, radius * 2),
-    new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    }),
-  );
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.y = -0.02;
-  mesh.renderOrder = -1;
-  return mesh;
-}
 const EMPTY_SET: ReadonlySet<number> = new Set();
 
 export class GraphScene {
@@ -122,8 +86,7 @@ export class GraphScene {
   private radii = new Float32Array(0);
   private nodeScale = 1;
   private repulsion = 1;
-  /** Ground halo: its radius is the graph's real footprint, so it stretches with it. */
-  private contactShadow: THREE.Mesh | null = null;
+  private colorMode: ColorMode = 'community';
   private baseColors = new Float32Array(0);
 
   private edgePositions = new Float32Array(0);
@@ -177,10 +140,7 @@ export class GraphScene {
     key.position.set(2.5, 4, 2);
     this.scene.add(key);
 
-    // No grid, no plate: a grid of arbitrary size lies about the scale, and a dark plate is
-    // invisible on black. What grounds the graph is a soft halo sized to its real footprint.
-    this.contactShadow = createContactShadow(TABLE_HALF * 1.12);
-    this.rig.add(this.contactShadow);
+    // No grid, no plate, no halo: the cloud floats in the void, as it does in the webview.
 
     this.ring = new THREE.Mesh(
       new THREE.RingGeometry(0.92, 1.14, 48),
@@ -260,9 +220,9 @@ export class GraphScene {
     return Number.isFinite(min) ? [min, max] : [0, 0];
   }
 
-  /** Half-extent of the graph on the table, in rig-local metres. */
-  get tableHalf(): number {
-    return TABLE_HALF;
+  /** Half-extent of the cloud, in rig-local metres. */
+  get cloudHalf(): number {
+    return CLOUD_HALF;
   }
 
   /** Bumped whenever coordinates or the link set change, so callers can invalidate caches. */
@@ -313,10 +273,6 @@ export class GraphScene {
     this.updateNodeMatrices();
     this.buildEdges();
     this.refreshStyles();
-    if (this.contactShadow) {
-      this.contactShadow.scale.setScalar(this.repulsion);
-      this.contactShadow.position.y = -0.02 * this.repulsion;
-    }
   }
 
   neighboursOf(index: number): number[] {
@@ -356,17 +312,12 @@ export class GraphScene {
     const maxLines = Math.max(1, ...nodes.map((node) => node.lines));
     this.baseRadii = new Float32Array(nodes.length);
     this.radii = new Float32Array(nodes.length);
-    this.baseColors = new Float32Array(nodes.length * 3);
-    const color = new THREE.Color();
     nodes.forEach((node, index) => {
       this.baseRadii[index] =
         NODE_MIN + (NODE_MAX - NODE_MIN) * clamp01(Math.sqrt(node.lines / maxLines));
-      color.set(languageColor(node.language));
-      this.baseColors[index * 3] = color.r;
-      this.baseColors[index * 3 + 1] = color.g;
-      this.baseColors[index * 3 + 2] = color.b;
     });
     this.applyNodeScale();
+    this.applyColors();
 
     this.layoutWorld = new Float32Array(nodes.length * 3);
     this.world = new Float32Array(nodes.length * 3);
@@ -376,6 +327,36 @@ export class GraphScene {
     this.hoverIndex = -1;
     this.selectedIndex = -1;
     this.refreshStyles();
+  }
+
+  get currentColorMode(): ColorMode {
+    return this.colorMode;
+  }
+
+  /** Community (webview default) or language. Only the instance colours change. */
+  setColorMode(mode: ColorMode): void {
+    if (mode === this.colorMode) return;
+    this.colorMode = mode;
+    this.applyColors();
+    this.refreshStyles();
+  }
+
+  private applyColors(): void {
+    this.baseColors = new Float32Array(this.nodes.length * 3);
+    const color = new THREE.Color();
+    this.nodes.forEach((node, index) => {
+      color.set(
+        this.colorMode === 'community'
+          ? communityColor(node.community)
+          : languageColor(node.language),
+      );
+      this.baseColors[index * 3] = color.r;
+      this.baseColors[index * 3 + 1] = color.g;
+      this.baseColors[index * 3 + 2] = color.b;
+    });
+    // The live colour buffer is rebuilt from baseColors in refreshStyles; the mesh only
+    // exists once setData has run.
+    if (this.nodeMesh) this.refreshStyles();
   }
 
   setLinks(links: LinkDTO[]): void {
@@ -392,16 +373,11 @@ export class GraphScene {
     this.refreshStyles();
   }
 
-  setModeCamera(mode: 'relief' | 'constellation'): void {
-    // In XR the headset owns the camera: recentring the table is the rig's job.
+  /** Desktop framing of the cloud. In XR the headset owns the camera; the rig recentres. */
+  frameDefault(): void {
     if (this.presenting) return;
-    if (mode === 'relief') {
-      this.controls.target.set(0, 0.16, 0);
-      this.camera.position.set(1.35, 1.1, 1.35);
-    } else {
-      this.controls.target.set(0, 0, 0);
-      this.camera.position.set(1.45, 1.2, 1.45);
-    }
+    this.controls.target.set(0, 0, 0);
+    this.camera.position.set(1.9, 1.5, 1.9);
     this.controls.update();
   }
 
@@ -451,20 +427,24 @@ export class GraphScene {
     this.nodes.forEach((node, index) => {
       const position = layout.positions[node.id];
       if (!position) {
+        // A node missing from the layout (graph and layout not from the same revision)
+        // must not land at the rig origin: its edges would converge on an invisible point.
         const angle = orphans * 2.399963;
         orphans += 1;
-        this.layoutWorld[index * 3] = Math.cos(angle) * TABLE_HALF * 0.85;
-        this.layoutWorld[index * 3 + 1] = RELIEF_ORPHAN_Y;
-        this.layoutWorld[index * 3 + 2] = Math.sin(angle) * TABLE_HALF * 0.85;
+        this.layoutWorld[index * 3] = Math.cos(angle) * ORPHAN_RADIUS;
+        this.layoutWorld[index * 3 + 1] = 0;
+        this.layoutWorld[index * 3 + 2] = Math.sin(angle) * ORPHAN_RADIUS;
         return;
       }
-      this.layoutWorld[index * 3] = position[0] * TABLE_HALF;
-      this.layoutWorld[index * 3 + 1] = Math.max(0, position[1]) * HEIGHT_SCALE;
-      this.layoutWorld[index * 3 + 2] = position[2] * TABLE_HALF;
+      // Isotropic: one scale for the three axes, and y is not clamped at 0 — the lower
+      // half of the cloud is as real as the upper half.
+      this.layoutWorld[index * 3] = position[0] * CLOUD_HALF;
+      this.layoutWorld[index * 3 + 1] = position[1] * CLOUD_HALF;
+      this.layoutWorld[index * 3 + 2] = position[2] * CLOUD_HALF;
     });
 
-    // The repulsion multiplies what the layout gave, so switching mode or metric never loses
-    // the spacing the user chose.
+    // The repulsion multiplies what the layout gave, so a new layout never loses the
+    // spacing the user chose.
     for (let index = 0; index < this.world.length; index += 1) {
       this.world[index] = this.layoutWorld[index] * this.repulsion;
     }

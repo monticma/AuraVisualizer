@@ -9,7 +9,7 @@ import {
   forceSimulation,
   type SimNode,
 } from 'd3-force-3d';
-import type { LayoutMetric, LayoutMode, LayoutResponse, NodeDTO } from '../shared/types.ts';
+import type { LayoutResponse } from '../shared/types.ts';
 import type { SnapshotDb } from './db.ts';
 
 const ITERATIONS = 300;
@@ -18,10 +18,10 @@ const ITERATIONS = 300;
  * cache file name, so a stale layout computed with the old parameters is never
  * served after an update.
  */
-const LAYOUT_VERSION = 2;
+const LAYOUT_VERSION = 3;
 
 // Same order of magnitude as the 3D graph of the extension (`charge -30 × spread`,
-// links at `30 × spread`): the point is that the VR table looks like the webview —
+// links at `30 × spread`): the point is that the VR cloud looks like the webview —
 // airy, with room between the clusters — instead of a dense ball.
 const CHARGE = -30;
 const CHARGE_MAX_DISTANCE = 200;
@@ -31,21 +31,17 @@ const COLLIDE_RADIUS = 1.15;
 const ALPHA_DECAY = 0.03;
 
 /**
- * The bulk of the graph fills the table and the last 2 % hug the rim. Normalising
+ * The bulk of the graph fills the volume and the last 2 % hug the rim. Normalising
  * by the **maximum** extent is what used to squash everything into the middle: one
  * far-flung file decided the scale for every other file.
  */
 const EXTENT_PERCENTILE = 0.98;
-
-const RELIEF_BASE_Y = 0.04;
-const RELIEF_HEIGHT = 0.55;
 
 interface LayoutNode extends SimNode {
   id: string;
   x: number;
   y: number;
   z: number;
-  value: number;
 }
 
 interface LayoutLink {
@@ -70,12 +66,6 @@ function seedOf(...parts: string[]): number {
   return digest.readUInt32BE(0);
 }
 
-function metricValue(node: NodeDTO, metric: LayoutMetric): number {
-  if (metric === 'cognitive') return Math.max(0, node.cognitive ?? node.complexity);
-  if (metric === 'lines') return Math.max(0, node.lines);
-  return Math.max(0, node.complexity);
-}
-
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
 
 const clamp = (value: number): number => Math.max(-1.2, Math.min(1.2, value));
@@ -84,7 +74,7 @@ function extent(values: number[]): { center: number; half: number } {
   if (values.length === 0) return { center: 0, half: 1 };
   const sorted = [...values].sort((a, b) => a - b);
   // Median rather than the mean: one outlier far from the pack must not drag the
-  // centre of the table with it.
+  // centre of the cloud with it.
   const center = sorted[Math.floor((sorted.length - 1) / 2)];
   const deviations = values.map((value) => Math.abs(value - center)).sort((a, b) => a - b);
   const index = Math.min(
@@ -96,46 +86,31 @@ function extent(values: number[]): { center: number; half: number } {
   return { center, half: Math.max(half, 1e-6) };
 }
 
-function percentile(values: number[], ratio: number): number {
-  if (values.length === 0) return 1;
-  const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(sorted.length - 1, Math.floor(ratio * (sorted.length - 1)));
-  return Math.max(1, sorted[index] ?? 1);
-}
-
-/** Deduplicates concurrent requests for the same cache file. */
-const inFlight = new Map<string, Promise<LayoutResponse>>();
-
 export interface LayoutRequest {
   revision: string;
-  mode: LayoutMode;
-  metric: LayoutMetric;
   cacheDir?: string;
 }
 
 /**
- * Computes a deterministic layout for the whole node set. The same revision, mode and
- * metric always produce the same coordinates — spatial memory is the point.
+ * Computes the deterministic 3D cloud: the same revision always produces the same
+ * coordinates — spatial memory is the point. There is one shape only (no relief, no
+ * metric-driven height): all three axes come from the force simulation, so the result
+ * is the free 3D layout the webview shows.
  */
 export async function getLayout(
   db: SnapshotDb,
   request: LayoutRequest,
 ): Promise<LayoutResponse> {
-  const { revision, mode, metric } = request;
+  const { revision } = request;
   const cacheDir = request.cacheDir ?? path.resolve(process.cwd(), '.auravr', 'layout');
   const cacheFile = path.join(
     cacheDir,
-    `v${LAYOUT_VERSION}-${mode}-${metric}-${createHash('sha1').update(revision).digest('hex').slice(0, 12)}.json`,
+    `v${LAYOUT_VERSION}-cloud-${createHash('sha1').update(revision).digest('hex').slice(0, 12)}.json`,
   );
 
   try {
     const cached = JSON.parse(await readFile(cacheFile, 'utf8')) as LayoutResponse;
-    if (
-      cached.revision === revision &&
-      cached.mode === mode &&
-      cached.metric === metric &&
-      cached.positions
-    ) {
+    if (cached.revision === revision && cached.positions) {
       return { ...cached, cached: true, ms: 0 };
     }
   } catch {
@@ -144,7 +119,7 @@ export async function getLayout(
 
   const input = db.layoutInput();
   const started = performance.now();
-  const seed = seedOf(revision, mode, metric);
+  const seed = seedOf(revision, 'cloud');
 
   const nodes: LayoutNode[] = input.nodes.map((node) => ({
     id: node.id,
@@ -154,7 +129,6 @@ export async function getLayout(
     vx: 0,
     vy: 0,
     vz: 0,
-    value: metricValue(node, metric),
   }));
 
   // Deterministic spiral seeding: no reliance on the simulation's own randomness.
@@ -173,13 +147,11 @@ export async function getLayout(
     confidence: link.confidence,
   }));
 
-  const dimensions: 2 | 3 = mode === 'relief' ? 2 : 3;
   // The dimensions must be passed to the constructor, not set afterwards: d3-force-3d
   // only initialises the velocities of the axes it knows about at construction, so
   // `forceSimulation(nodes).numDimensions(3)` leaves `vz` undefined and the very first
-  // tick turns every `z` into NaN — which is exactly what "the nodes are packed in the
-  // middle" looked like from the headset (degenerate instance matrices).
-  const simulation = forceSimulation(nodes, dimensions);
+  // tick turns every `z` into NaN.
+  const simulation = forceSimulation(nodes, 3);
   simulation.randomSource(mulberry32(seed));
   simulation.force(
     'link',
@@ -215,24 +187,21 @@ export async function getLayout(
     entry.z = 0;
   });
 
-  // Relief: the force plane lands on X/Z, the metric becomes height.
-  const planeValues = nodes.map((entry) => (mode === 'relief' ? entry.y : entry.z));
-  const planeX = extent(nodes.map((entry) => entry.x));
-  const planeZ = extent(planeValues);
-  const vertical = extent(nodes.map((entry) => entry.y));
-  const halfPlane = Math.max(planeX.half, planeZ.half);
-  const halfVertical = Math.max(halfPlane, vertical.half);
-  const heightMax = Math.log1p(percentile(nodes.map((entry) => entry.value), 0.95));
+  // Isotropic normalisation: one scale for the three axes (the largest extent), so the
+  // cloud keeps the proportions the simulation gave it. y is NOT clamped to 0 here —
+  // the lower half of the cloud is as real as the upper half.
+  const extentX = extent(nodes.map((entry) => entry.x));
+  const extentY = extent(nodes.map((entry) => entry.y));
+  const extentZ = extent(nodes.map((entry) => entry.z));
+  const half = Math.max(extentX.half, extentY.half, extentZ.half);
 
   const positions: Record<string, [number, number, number]> = {};
-  nodes.forEach((entry, index) => {
-    const x = (entry.x - planeX.center) / halfPlane;
-    const z = (planeValues[index] - planeZ.center) / halfPlane;
-    const y =
-      mode === 'relief'
-        ? RELIEF_BASE_Y + RELIEF_HEIGHT * Math.min(1, Math.log1p(entry.value) / heightMax)
-        : (entry.y - vertical.center) / halfVertical;
-    positions[entry.id] = [round4(clamp(x)), round4(y), round4(clamp(z))];
+  nodes.forEach((entry) => {
+    positions[entry.id] = [
+      round4(clamp((entry.x - extentX.center) / half)),
+      round4(clamp((entry.y - extentY.center) / half)),
+      round4(clamp((entry.z - extentZ.center) / half)),
+    ];
   });
 
   const hash = createHash('sha1')
@@ -247,8 +216,7 @@ export async function getLayout(
 
   const response: LayoutResponse = {
     revision,
-    mode,
-    metric,
+    mode: 'cloud',
     seed,
     iterations: ITERATIONS,
     ms: Math.round(performance.now() - started),

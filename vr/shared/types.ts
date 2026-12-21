@@ -10,6 +10,8 @@ export interface NodeDTO {
   pagerank: number | null;
   fanIn: number;
   fanOut: number;
+  /** Louvain community, code files only; absent for documentation and singletons. */
+  community?: number;
 }
 
 export interface LinkDTO {
@@ -58,20 +60,21 @@ export interface GraphResponse {
   confidence: number;
 }
 
-export type LayoutMode = 'relief' | 'constellation';
+/** How the files are coloured: Louvain communities (webview default) or language. */
+export type ColorMode = 'community' | 'language';
 
-export type LayoutMetric = 'complexity' | 'cognitive' | 'lines';
+/** One shape only: the free 3D cloud, all three axes from the force simulation. */
+export type LayoutMode = 'cloud';
 
 export interface LayoutResponse {
   revision: string;
   mode: LayoutMode;
-  metric: LayoutMetric;
   seed: number;
   iterations: number;
   ms: number;
   hash: string;
   cached: boolean;
-  /** Normalized coordinates: x/z in [-1, 1], y in [0, 1] for relief, [-1, 1] for constellation. */
+  /** Normalized coordinates: x, y and z in [-1.2, 1.2], one scale for the three axes. */
   positions: Record<string, [number, number, number]>;
 }
 

@@ -1,10 +1,6 @@
 import { Router } from 'express';
-import type { LayoutMetric, LayoutMode } from '../shared/types.ts';
 import type { SnapshotDb } from './db.ts';
 import { getLayout } from './layout.ts';
-
-const MODES: LayoutMode[] = ['relief', 'constellation'];
-const METRICS: LayoutMetric[] = ['complexity', 'cognitive', 'lines'];
 
 /**
  * The snapshot costs 2-3x the file size in RAM, so it is never reloaded while a headset is
@@ -83,14 +79,8 @@ export function createApi(db: SnapshotDb): Router {
     res.json(db.graph(types, confidence));
   });
 
-  router.get('/layout', async (req, res) => {
-    const modeParam = asString(req.query.mode) ?? 'relief';
-    const metricParam = asString(req.query.metric) ?? 'complexity';
-    const mode = MODES.includes(modeParam as LayoutMode) ? (modeParam as LayoutMode) : 'relief';
-    const metric = METRICS.includes(metricParam as LayoutMetric)
-      ? (metricParam as LayoutMetric)
-      : 'complexity';
-    res.json(await getLayout(db, { revision: db.revision(), mode, metric }));
+  router.get('/layout', async (_req, res) => {
+    res.json(await getLayout(db, { revision: db.revision() }));
   });
 
   router.get('/file', (req, res) => {

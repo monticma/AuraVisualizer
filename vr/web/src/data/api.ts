@@ -2,8 +2,6 @@ import type {
   FileDetailResponse,
   GraphResponse,
   HotspotDTO,
-  LayoutMetric,
-  LayoutMode,
   LayoutResponse,
   MetaResponse,
   SearchHit,
@@ -44,11 +42,8 @@ export function fetchGraph(types: Set<string>, confidence: number): Promise<Time
   return getJson<GraphResponse>(`/api/graph?${params}`);
 }
 
-export function fetchLayout(
-  mode: LayoutMode,
-  metric: LayoutMetric,
-): Promise<Timed<LayoutResponse>> {
-  return getJson<LayoutResponse>(`/api/layout?mode=${mode}&metric=${metric}`);
+export function fetchLayout(): Promise<Timed<LayoutResponse>> {
+  return getJson<LayoutResponse>('/api/layout');
 }
 
 export function fetchFile(id: string): Promise<Timed<FileDetailResponse>> {

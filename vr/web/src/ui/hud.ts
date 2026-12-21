@@ -1,14 +1,8 @@
-import type {
-  HotspotDTO,
-  LayoutMetric,
-  LayoutMode,
-  MetaResponse,
-} from '../../../shared/types.ts';
+import type { ColorMode, HotspotDTO, MetaResponse } from '../../../shared/types.ts';
 import { languageColor } from '../palette.ts';
 
 export interface HudHandlers {
-  onMode: (mode: LayoutMode) => void;
-  onMetric: (metric: LayoutMetric) => void;
+  onColorMode: (mode: ColorMode) => void;
   onNodeSize: (value: number) => void;
   onRepulsion: (value: number) => void;
   onTypes: (types: Set<string>) => void;
@@ -18,8 +12,7 @@ export interface HudHandlers {
 }
 
 export interface HudView {
-  mode?: LayoutMode;
-  metric?: LayoutMetric;
+  colorMode?: ColorMode;
   nodeSize?: number;
   repulsion?: number;
   confidence?: number;
@@ -62,19 +55,10 @@ export function createHud(
     </div>
 
     <section class="hud-section">
-      <div class="hud-label">Vue</div>
-      <div class="seg" data-role="mode">
-        <button type="button" data-mode="relief" class="on">Relief</button>
-        <button type="button" data-mode="constellation">Constellation</button>
-      </div>
-    </section>
-
-    <section class="hud-section">
-      <div class="hud-label">Hauteur</div>
-      <select data-role="metric">
-        <option value="complexity">Complexité</option>
-        <option value="cognitive">Complexité cognitive</option>
-        <option value="lines">Lignes</option>
+      <div class="hud-label">Couleur</div>
+      <select data-role="color" title="Coloration des nœuds, comme le sélecteur de la webview">
+        <option value="community" selected>Communautés</option>
+        <option value="language">Langage</option>
       </select>
     </section>
 
@@ -170,16 +154,8 @@ export function createHud(
     </section>
   `;
 
-  const modeButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')];
-  for (const button of modeButtons) {
-    button.addEventListener('click', () => {
-      for (const other of modeButtons) other.classList.toggle('on', other === button);
-      handlers.onMode(button.dataset.mode as LayoutMode);
-    });
-  }
-
-  const metric = root.querySelector<HTMLSelectElement>('[data-role="metric"]');
-  metric?.addEventListener('change', () => handlers.onMetric(metric.value as LayoutMetric));
+  const color = root.querySelector<HTMLSelectElement>('[data-role="color"]');
+  color?.addEventListener('change', () => handlers.onColorMode(color.value as ColorMode));
 
   const size = root.querySelector<HTMLSelectElement>('[data-role="size"]');
   size?.addEventListener('change', () =>
@@ -227,12 +203,7 @@ export function createHud(
       }
     },
     setView(view: HudView) {
-      if (view.mode) {
-        for (const button of modeButtons) {
-          button.classList.toggle('on', button.dataset.mode === view.mode);
-        }
-      }
-      if (view.metric && metric) metric.value = view.metric;
+      if (view.colorMode && color) color.value = view.colorMode;
       if (view.nodeSize !== undefined && size) size.value = String(view.nodeSize);
       if (view.repulsion !== undefined && repulsion) repulsion.value = String(view.repulsion);
       if (view.confidence !== undefined && confidence) {
