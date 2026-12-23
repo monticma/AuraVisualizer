@@ -1,5 +1,6 @@
 import type {
   FileDetailResponse,
+  FunctionsResponse,
   GraphResponse,
   HotspotDTO,
   LayoutResponse,
@@ -44,6 +45,10 @@ export function fetchGraph(types: Set<string>, confidence: number): Promise<Time
 
 export function fetchLayout(): Promise<Timed<LayoutResponse>> {
   return getJson<LayoutResponse>('/api/layout');
+}
+
+export function fetchFunctions(): Promise<Timed<FunctionsResponse>> {
+  return getJson<FunctionsResponse>('/api/functions');
 }
 
 export function fetchFile(id: string): Promise<Timed<FileDetailResponse>> {

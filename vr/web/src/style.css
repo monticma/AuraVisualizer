@@ -570,3 +570,29 @@ body.xr #labels {
   color: #6d7f93;
   margin-top: 4px;
 }
+
+/* City : fil d'Ariane du quartier courant (drill-down). */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+.crumb {
+  padding: 4px 7px;
+  font-size: 11px;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.crumb.current {
+  background: rgba(88, 166, 255, 0.16);
+  border-color: rgba(88, 166, 255, 0.5);
+  color: #d7ecff;
+}
+.crumb-sep {
+  font-size: 11px;
+  color: var(--muted);
+}

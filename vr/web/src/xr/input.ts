@@ -21,6 +21,8 @@ export type Hand = 'left' | 'right';
 export interface XrInputHandlers {
   onHoverNode: (index: number) => void;
   onSelectNode: (index: number) => void;
+  /** City only: the trigger landed on a district plate. */
+  onSelectDistrict: (key: string) => void;
   onMenuActivate: (id: string) => void;
   onGrabStart: (position: THREE.Vector3) => void;
   onGrabMove: (position: THREE.Vector3) => void;
@@ -43,6 +45,8 @@ interface HandState {
   turnAccum: number;
   buttons: { a: boolean; b: boolean };
   hoverNode: number;
+  /** City only: district plate under the ray, when no building is hit first. */
+  hoverDistrict: string | null;
   menuRow: number;
   /** False outside a session or when the controller is not tracked yet. */
   allowed: boolean;
@@ -129,6 +133,7 @@ export class XrInput {
         turnAccum: 0,
         buttons: { a: false, b: false },
         hoverNode: -1,
+        hoverDistrict: null,
         menuRow: -1,
         allowed: false,
       };
@@ -193,12 +198,14 @@ export class XrInput {
       if (!tracked) {
         hand.ray.visible = false;
         hand.hoverNode = -1;
+        hand.hoverDistrict = null;
         hand.menuRow = -1;
         return;
       }
 
-      const { node: handNode, menuRow: handMenuRow } = this.applyRay(hand);
+      const { node: handNode, menuRow: handMenuRow, district } = this.applyRay(hand);
       hand.hoverNode = handNode;
+      hand.hoverDistrict = district;
       hand.menuRow = handMenuRow;
 
       // The right hand drives the focus layer; the left one only if the right hits nothing.
@@ -233,7 +240,7 @@ export class XrInput {
     });
   }
 
-  private applyRay(hand: HandState): { node: number; menuRow: number } {
+  private applyRay(hand: HandState): { node: number; menuRow: number; district: string | null } {
     hand.controller.getWorldPosition(this.origin);
     hand.controller.getWorldQuaternion(this.quaternion);
     this.direction.set(0, 0, -1).applyQuaternion(this.quaternion).normalize();
@@ -249,18 +256,23 @@ export class XrInput {
       }
     }
 
-    const node = menuRow >= 0 ? -1 : this.graph.pickRay(this.origin, this.direction);
+    const target =
+      menuRow >= 0
+        ? { index: -1, district: null }
+        : this.graph.pickTarget(this.origin, this.direction);
+    const node = target.index;
+    const district = target.index < 0 ? target.district : null;
 
     const material = hand.ray.material as THREE.MeshBasicMaterial;
-    const showing = menuRow >= 0 || node >= 0;
+    const showing = menuRow >= 0 || node >= 0 || district !== null;
     hand.ray.visible = true;
     hand.ray.scale.z = Math.min(
       RAY_LENGTH,
-      menuRow >= 0 ? menuDistance : this.distanceToNode(node),
+      menuRow >= 0 ? menuDistance : node >= 0 ? this.distanceToNode(node) : RAY_LENGTH,
     );
     material.opacity = showing ? 0.85 : 0.3;
 
-    return { node, menuRow };
+    return { node, menuRow, district };
   }
 
   private distanceToNode(index: number): number {
@@ -283,6 +295,11 @@ export class XrInput {
     if (hand.hoverNode >= 0) {
       this.pulse(hand, 0.3, 35);
       this.handlers.onSelectNode(hand.hoverNode);
+      return;
+    }
+    if (hand.hoverDistrict) {
+      this.pulse(hand, 0.18, 20);
+      this.handlers.onSelectDistrict(hand.hoverDistrict);
       return;
     }
     // Trigger on empty space clears the pinned selection, so the graph recovers its colours.

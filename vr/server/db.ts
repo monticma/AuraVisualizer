@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import initSqlJs, { type Database, type SqlJsStatic, type SqlValue } from 'sql.js';
 import type {
@@ -8,6 +8,8 @@ import type {
   CycleDTO,
   EdgeTypeCount,
   FileDetailResponse,
+  FunctionsResponse,
+  FunctionSymbolDTO,
   GraphResponse,
   HotspotDTO,
   LanguageCount,
@@ -18,6 +20,9 @@ import type {
   SymbolDTO,
 } from '../shared/types.ts';
 import { detectCommunities } from './communities.ts';
+import { applyLayerAssignments, parseArchRules } from '../../src/arch/arch-core.ts';
+import { DEFAULT_RISK_WINDOW } from '../../src/risk/risk-core.ts';
+import { buildRiskSnapshot, type RiskServiceCommit } from '../../src/risk/risk-service.ts';
 
 const require = createRequire(import.meta.url);
 
@@ -44,6 +49,21 @@ const nullableNum = (value: unknown): number | null =>
 
 const str = (value: unknown, fallback = ''): string =>
   value === null || value === undefined ? fallback : String(value);
+
+/**
+ * Symbol kinds the City turns into buildings. `export-function` is deliberately absent: it
+ * is the export statement the analyzer records besides the declaration (metrics all null)
+ * and would give every exported function a twin building.
+ */
+const FUNCTION_KINDS = new Set(['function', 'arrow', 'generator']);
+const METHOD_KINDS = new Set(['method', 'getter', 'setter']);
+
+interface RiskAux {
+  commit: RiskServiceCommit[];
+  totals: Map<string, number>;
+  dead: Map<string, string[]>;
+  cycles: Map<string, number[]>;
+}
 
 export interface Capabilities {
   tables: string[];
@@ -215,6 +235,7 @@ export class SnapshotDb {
       'id',
       'name',
       'language',
+      optional('extension'),
       'group_name',
       'size',
       'lines',
@@ -227,8 +248,10 @@ export class SnapshotDb {
   }
 
   private toNode(row: Row): NodeDTO {
+    const id = str(row.id);
+    const extension = str(row.extension) || (/\.[^./\\]+$/.exec(id)?.[0] ?? '');
     return {
-      id: str(row.id),
+      id,
       name: str(row.name),
       language: str(row.language),
       group: str(row.group_name),
@@ -239,7 +262,95 @@ export class SnapshotDb {
       pagerank: nullableNum(row.pagerank),
       fanIn: num(row.fan_in),
       fanOut: num(row.fan_out),
+      extension,
     };
+  }
+
+  /** `node.layer` from `.aura/arch-rules.json`, the same rules the Architecture tab uses. */
+  private stampLayers(nodes: NodeDTO[], auraDir: string): void {
+    try {
+      const rulesPath = path.join(auraDir, 'arch-rules.json');
+      if (!existsSync(rulesPath)) return;
+      const rules = parseArchRules(readFileSync(rulesPath, 'utf-8'));
+      const proxied = nodes.map((node) => ({
+        id: node.id,
+        path: node.id,
+        language: node.language,
+        layer: undefined as string | undefined,
+      }));
+      applyLayerAssignments(proxied, rules);
+      proxied.forEach((entry, index) => {
+        if (entry.layer) nodes[index].layer = entry.layer;
+      });
+    } catch (error) {
+      console.warn('[auravr] arch layers unavailable:', (error as Error).message);
+    }
+  }
+
+  /**
+   * Risk scores from the artifacts on disk — the same `buildRiskSnapshot` the MCP server
+   * and the extension status bar use (graph database + `.aura/history/index.json`).
+   */
+  private stampRisk(nodes: NodeDTO[], auraDir: string): void {
+    try {
+      const aux = this.riskAux(auraDir);
+      const riskNodes = nodes.map((node) => ({
+        id: node.id,
+        path: node.id,
+        language: node.language,
+        complexity: node.complexity,
+        fanIn: node.fanIn,
+        fanOut: node.fanOut,
+        pagerank: node.pagerank ?? undefined,
+        linesOfCode: node.lines,
+        cycleIds: aux.cycles.get(node.id) ?? [],
+        deadExports: aux.dead.get(node.id) ?? [],
+        symbols: { totalSymbols: aux.totals.get(node.id) ?? 0 },
+      }));
+      const snapshot = buildRiskSnapshot(riskNodes, aux.commit, DEFAULT_RISK_WINDOW);
+      for (const node of nodes) {
+        const entry = snapshot.byId.get(node.id);
+        if (!entry) continue;
+        node.risk = entry.score;
+        node.riskBucket = entry.bucket;
+      }
+    } catch (error) {
+      console.warn('[auravr] risk scores unavailable:', (error as Error).message);
+    }
+  }
+
+  private riskAux(auraDir: string): RiskAux {
+    let commit: RiskServiceCommit[] = [];
+    const indexPath = path.join(auraDir, 'history', 'index.json');
+    if (existsSync(indexPath)) {
+      const index = JSON.parse(readFileSync(indexPath, 'utf-8')) as {
+        commits?: RiskServiceCommit[];
+      };
+      commit = index.commits ?? [];
+    }
+    const totals = new Map<string, number>();
+    const dead = new Map<string, string[]>();
+    if (this.hasTable('symbols')) {
+      for (const row of this.all('select node_id, name, is_dead from symbols')) {
+        const id = str(row.node_id);
+        totals.set(id, (totals.get(id) ?? 0) + 1);
+        if (num(row.is_dead) === 1) {
+          const list = dead.get(id) ?? [];
+          list.push(str(row.name));
+          dead.set(id, list);
+        }
+      }
+    }
+    const cycles = new Map<string, number[]>();
+    if (this.hasTable('cycles')) {
+      for (const row of this.all('select node_id, cycle_id from cycles')) {
+        const id = str(row.node_id);
+        const list = cycles.get(id) ?? [];
+        list.push(num(row.cycle_id));
+        cycles.set(id, list);
+      }
+    }
+    return { commit, totals, dead, cycles };
   }
 
   /** Parsed node/link tables, kept in memory until the snapshot is reloaded. */
@@ -267,9 +378,49 @@ export class SnapshotDb {
       const id = communities.get(node.id);
       if (id !== undefined) node.community = id;
     }
+    const auraDir = path.dirname(this.dbPath);
+    this.stampLayers(nodes, auraDir);
+    this.stampRisk(nodes, auraDir);
     const byId = new Map(nodes.map((node) => [node.id, node]));
     this.cache = { nodes, links, byId };
     return this.cache;
+  }
+
+  /**
+   * Functions and methods per file, for the City's function granularity. Kept out of
+   * `/api/graph`: 20 k symbols are only worth transferring when that granularity is asked for.
+   */
+  functions(): FunctionsResponse {
+    const files: Record<string, FunctionSymbolDTO[]> = {};
+    if (this.hasTable('symbols')) {
+      const optional = (column: string) =>
+        this.hasColumn('symbols', column) ? column : `null as ${column}`;
+      const rows = this.all(
+        `select node_id, name, kind, line, ${optional('cognitive')}, ${optional('cyclomatic')},
+                ${optional('function_lines')}
+           from symbols order by node_id, line, name`,
+      );
+      for (const row of rows) {
+        const kind = str(row.kind);
+        const group: FunctionSymbolDTO['group'] | null = METHOD_KINDS.has(kind)
+          ? 'methods'
+          : FUNCTION_KINDS.has(kind)
+            ? 'functions'
+            : null;
+        if (!group) continue;
+        const nodeId = str(row.node_id);
+        const list = files[nodeId] ?? (files[nodeId] = []);
+        list.push({
+          name: str(row.name),
+          group,
+          line: num(row.line),
+          cognitive: nullableNum(row.cognitive),
+          cyclomatic: nullableNum(row.cyclomatic),
+          functionLines: nullableNum(row.function_lines),
+        });
+      }
+    }
+    return { revision: this.revision(), files };
   }
 
   /**

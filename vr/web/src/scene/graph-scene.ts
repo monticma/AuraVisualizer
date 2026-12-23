@@ -1,8 +1,31 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { ColorMode, LayoutResponse, LinkDTO, NodeDTO, ViewMode } from '../../../shared/types.ts';
-import { BACKGROUND, CITY_HOT, cityRampColor, communityColor, greyedColor, languageColor, linkColor } from '../palette.ts';
-import type { CityModel } from '../city/city-model.ts';
+import {
+  BACKGROUND,
+  CITY_HOT,
+  CITY_REL_BETWEEN,
+  CITY_REL_IN,
+  CITY_REL_NONE,
+  CITY_REL_OUT,
+  CITY_SELECTED,
+  cityRampColor,
+  communityColor,
+  knownLanguageColor,
+  languageColor,
+  layerColor,
+  linkColor,
+  riskColor,
+} from '../palette.ts';
+import {
+  CITY_PLATE,
+  CITY_PLINTH,
+  CITY_SIZE,
+  type CityBuilding,
+  type CityColour,
+  type CityModel,
+} from '../city/city-model.ts';
+import { WorldLabels, type LabelEntry } from '../xr/labels.ts';
 
 export interface SceneStats {
   fps: number;
@@ -16,6 +39,8 @@ export interface SceneHandlers {
   onHover: (node: NodeDTO | null) => void;
   onSelect: (node: NodeDTO | null) => void;
   onStats: (stats: SceneStats) => void;
+  /** City only: a district plate was clicked — drill into it or come back up. */
+  onCityDistrict?: (key: string) => void;
   /** Called once per rendered frame, after the render, in both desktop and XR. */
   onFrame?: (dt: number, frame: XRFrame | null) => void;
 }
@@ -44,17 +69,17 @@ const SIZE_MAX = 1;
 const REPULSION_MIN = 0.6;
 const REPULSION_MAX = 3;
 const MAX_LABELS = 14;
+/** Webview EDGE_DARKEN: a block's outline is its facade colour × 0.36. */
+const CITY_EDGE_DARKEN = 0.36;
 /**
- * City scale, in metres. Ratios are the webview's (BASE_SCALE 520, HEIGHT 170,
- * PLATE_STEP 9, MIN_H 2.5, plinth 3): same proportions, 1.7 m across and the tallest
- * tower at ~0.55 m — readable on a table, not a model railway.
+ * Outlines are one line segment per box edge. Past this count the city is a texture and
+ * the wireframe costs more than it tells.
  */
-const CITY_SIZE = 1.7;
-const CITY_HEIGHT = (170 / 520) * CITY_SIZE;
-const CITY_PLATE_STEP = (9 / 520) * CITY_SIZE;
-const CITY_MIN_H = (2.5 / 520) * CITY_SIZE;
-const CITY_PLINTH = (3 / 520) * CITY_SIZE;
-const CITY_PLATE = (2.4 / 520) * CITY_SIZE;
+const CITY_OUTLINE_LIMIT = 4000;
+/** Ink of the rank badges, webview `rgba(255, 209, 102, 0.95)`. */
+const CITY_RANK_TINT = '#ffd166';
+/** Ink of the district names, webview `rgba(255, 255, 255, 0.6)`. */
+const CITY_NAME_TINT = '#f2f6fa';
 // Levels are tuned for a black background: below ~0.4 the colours read as grey noise.
 const EDGE_IDLE = 0.75;
 const EDGE_FOCUS = 1;
@@ -64,6 +89,13 @@ const NODE_DIMMED = 0.4;
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
+
+export interface ScenePick {
+  /** Building / node index, or -1. */
+  index: number;
+  /** City only: district key of the plate under the ray, or null. */
+  district: string | null;
+}
 
 export class GraphScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -90,12 +122,16 @@ export class GraphScene {
   private links: LinkDTO[] = [];
   private indexById = new Map<string, number>();
   private neighbours = new Map<number, Set<number>>();
+  /** Directed adjacency, node-indexed: what City selection recolours (out ⋯> in). */
+  private outNeighbours = new Map<number, Set<number>>();
+  private inNeighbours = new Map<number, Set<number>>();
   /** Positions as the layout gave them, in metres at repulsion 1. */
   private layoutWorld = new Float32Array(0);
-  /** `layoutWorld` times `repulsion`: what the instances, the edges and the labels use. */
+  /** Active-view positions: `layoutWorld` × `repulsion` (cloud) or building centres (city). */
   private world = new Float32Array(0);
   /** Radii as computed from the file size: `radii` is these times `nodeScale`. */
   private baseRadii = new Float32Array(0);
+  /** Active-view radii: spheres (cloud) or half the footprint (city). */
   private radii = new Float32Array(0);
   private nodeScale = 1;
   private repulsion = 1;
@@ -104,9 +140,20 @@ export class GraphScene {
   private view: ViewMode = 'cloud';
   /** The City plan the boxes are currently drawn from (null while in the cloud). */
   private city: CityModel | null = null;
-  /** Per node w, h, d in metres — only in the city view. */
+  /** Per active building w, h, d in metres — only in the city view. */
   private citySizes: Float32Array | null = null;
+  private cityColour: CityColour = 'height';
+  private cityNames = true;
+  private cityRanks = true;
+  /** Plinth, plates, leader lines. */
   private cityDecor: THREE.Group | null = null;
+  /** District plates, kept for plate picking. */
+  private cityPlates: THREE.InstancedMesh | null = null;
+  private cityPlateKeys: string[] = [];
+  /** Dark outlines around every block (one line segment per box edge). */
+  private cityOutlines: THREE.LineSegments | null = null;
+  /** District names and rank badges, billboards from one atlas (desktop and headset). */
+  private cityLabelLayer: WorldLabels | null = null;
   /** The last layout received, kept so leaving the city restores the cloud without a fetch. */
   private lastLayout: LayoutResponse | null = null;
 
@@ -162,6 +209,7 @@ export class GraphScene {
     this.scene.add(key);
 
     // No grid, no plate, no halo: the cloud floats in the void, as it does in the webview.
+    // The City brings its own plinth, built and disposed with the plan.
 
     this.ring = new THREE.Mesh(
       new THREE.RingGeometry(0.92, 1.14, 48),
@@ -182,8 +230,27 @@ export class GraphScene {
     this.renderer.setAnimationLoop(this.animate);
   }
 
+  // ---------------------------------------------------------------- active list
+
+  /** Number of instances in the active view: nodes in the cloud, buildings in the City. */
+  private activeCount(): number {
+    return this.view === 'city' ? (this.city?.buildings.length ?? 0) : this.nodes.length;
+  }
+
+  private nodeIndexOf(index: number): number {
+    if (this.view === 'city') return this.city?.buildings[index]?.nodeIndex ?? -1;
+    return index;
+  }
+
   nodeOf(index: number): NodeDTO | null {
-    return this.nodes[index] ?? null;
+    const nodeIndex = this.nodeIndexOf(index);
+    return nodeIndex >= 0 ? (this.nodes[nodeIndex] ?? null) : null;
+  }
+
+  /** Label of an active instance: the file name, or the function name in the City. */
+  nodeLabelOf(index: number): string {
+    if (this.view === 'city') return this.city?.buildings[index]?.name ?? '';
+    return this.nodes[index]?.name ?? '';
   }
 
   /** Hover only: the caller that drives the transient label layer wants this one. */
@@ -217,6 +284,14 @@ export class GraphScene {
   }
 
   indexOf(id: string): number {
+    if (this.view === 'city' && this.city) {
+      const direct = this.city.indexById.get(id);
+      if (direct !== undefined) return direct;
+      // A hotspot or a search hit names a *file*: land on its first building.
+      const nodeIndex = this.indexById.get(id);
+      if (nodeIndex !== undefined) return this.city.buildingOfNode.get(nodeIndex) ?? -1;
+      return -1;
+    }
     return this.indexById.get(id) ?? -1;
   }
 
@@ -224,16 +299,44 @@ export class GraphScene {
     return this.nodes;
   }
 
-  /** Node position in the rig's local space (metres). */
+  /** Active instance position in the rig's local space (metres). */
   localPosition(index: number, out: THREE.Vector3): THREE.Vector3 {
     return out.set(this.world[index * 3], this.world[index * 3 + 1], this.world[index * 3 + 2]);
+  }
+
+  /**
+   * Where a node's name should float: above the sphere in the cloud, above the roof in the
+   * City (the caller adds the half label height).
+   */
+  labelAnchor(index: number, out: THREE.Vector3): THREE.Vector3 {
+    out.set(this.world[index * 3], this.world[index * 3 + 1], this.world[index * 3 + 2]);
+    const building = this.view === 'city' ? this.city?.buildings[index] : undefined;
+    if (building) {
+      out.y = building.base + building.h;
+    } else {
+      out.y += this.nodeRadius(index);
+    }
+    return out;
+  }
+
+  /** Where the XR beacon should sit, and its nominal radius. */
+  beaconAnchor(index: number, out: THREE.Vector3): number {
+    out.set(this.world[index * 3], this.world[index * 3 + 1], this.world[index * 3 + 2]);
+    const building = this.view === 'city' ? this.city?.buildings[index] : undefined;
+    if (building) {
+      // Flat on the plate around the tower, not floating at mid-height.
+      out.y = building.base + 0.004;
+      return Math.max(building.w, building.d) * 0.5;
+    }
+    return this.nodeRadius(index);
   }
 
   /** Vertical extent of the nodes in rig-local space, for diagnostics. */
   localYRange(): [number, number] {
     let min = Infinity;
     let max = -Infinity;
-    for (let index = 0; index < this.nodes.length; index += 1) {
+    const count = this.activeCount();
+    for (let index = 0; index < count; index += 1) {
       const y = this.world[index * 3 + 1];
       if (y < min) min = y;
       if (y > max) max = y;
@@ -291,28 +394,55 @@ export class GraphScene {
     if (Math.abs(next - this.repulsion) < 1e-3) return;
     this.repulsion = next;
     if (this.view === 'city') return;
-    for (let index = 0; index < this.world.length; index += 1) {
-      this.world[index] = this.layoutWorld[index] * this.repulsion;
-    }
+    this.syncCloudWorld();
     this.updateNodeMatrices();
     this.buildEdges();
     this.refreshStyles();
   }
 
   neighboursOf(index: number): number[] {
+    if (this.view === 'city' && this.city) {
+      const nodeIndex = this.nodeIndexOf(index);
+      if (nodeIndex < 0) return [];
+      const result: number[] = [];
+      for (const neighbour of this.neighbours.get(nodeIndex) ?? []) {
+        const building = this.city.buildingOfNode.get(neighbour);
+        if (building !== undefined) result.push(building);
+      }
+      return result;
+    }
     return [...(this.neighbours.get(index) ?? [])];
   }
 
   /**
-   * Ray pick against the node instances. `origin`/`direction` are in world space, so XR
-   * controllers can raycast without touching the mouse ray.
+   * Ray pick against the active mesh, plus the district plates in the City. `origin` and
+   * `direction` are in world space, so XR controllers can raycast without the mouse ray.
    */
-  pickRay(origin: THREE.Vector3, direction: THREE.Vector3): number {
-    if (!this.nodeMesh) return -1;
+  pickTarget(origin: THREE.Vector3, direction: THREE.Vector3, far = 14): ScenePick {
+    if (!this.nodeMesh) return { index: -1, district: null };
     this.raycaster.set(origin, direction.clone().normalize());
-    this.raycaster.far = 14;
-    const hits = this.raycaster.intersectObject(this.nodeMesh, false);
-    return hits[0]?.instanceId ?? -1;
+    this.raycaster.far = far;
+    let best: { distance: number; index: number; district: string | null } | null = null;
+    const nodeHit = this.raycaster.intersectObject(this.nodeMesh, false)[0];
+    if (nodeHit) {
+      best = { distance: nodeHit.distance, index: nodeHit.instanceId ?? -1, district: null };
+    }
+    if (this.view === 'city' && this.cityPlates) {
+      const plateHit = this.raycaster.intersectObject(this.cityPlates, false)[0];
+      if (plateHit && (!best || plateHit.distance < best.distance)) {
+        best = {
+          distance: plateHit.distance,
+          index: -1,
+          district: this.cityPlateKeys[plateHit.instanceId ?? -1] ?? null,
+        };
+      }
+    }
+    return best ? { index: best.index, district: best.district } : { index: -1, district: null };
+  }
+
+  /** Building / node index under a world-space ray, or -1. */
+  pickRay(origin: THREE.Vector3, direction: THREE.Vector3): number {
+    return this.pickTarget(origin, direction).index;
   }
 
   get presenting(): boolean {
@@ -326,44 +456,52 @@ export class GraphScene {
       : this.camera;
   }
 
+  // ---------------------------------------------------------------- data
+
   setData(nodes: NodeDTO[], links: LinkDTO[], layout: LayoutResponse): void {
     this.layoutVersion += 1;
     this.nodes = nodes;
     this.links = links;
     this.lastLayout = layout;
     this.indexById = new Map(nodes.map((node, index) => [node.id, index]));
-    this.neighbours = new Map();
+    this.buildAdjacency();
 
     const maxLines = Math.max(1, ...nodes.map((node) => node.lines));
     this.baseRadii = new Float32Array(nodes.length);
-    this.radii = new Float32Array(nodes.length);
     nodes.forEach((node, index) => {
       this.baseRadii[index] =
         NODE_MIN + (NODE_MAX - NODE_MIN) * clamp01(Math.sqrt(node.lines / maxLines));
     });
+    this.layoutWorld = new Float32Array(nodes.length * 3);
+    this.applyPositions(layout);
+
+    // In the City the plan owns the active arrays: the caller rebuilds it right after
+    // (the Cloud-only fields are ready for the way back).
+    if (this.view === 'city') return;
+
+    this.syncCloudWorld();
+    this.radii = new Float32Array(nodes.length);
     this.applyNodeScale();
     this.applyColors();
-
-    this.layoutWorld = new Float32Array(nodes.length * 3);
-    this.world = new Float32Array(nodes.length * 3);
-    this.applyPositions(layout);
     this.buildNodes();
     this.buildEdges();
     this.hoverIndex = -1;
     this.selectedIndex = -1;
     this.refreshStyles();
-    // A graph refresh while the City is on screen rebuilds the boxes from the new nodes.
-    if (this.view === 'city' && this.city) this.applyCityGeometry(this.city);
   }
 
   get currentView(): ViewMode {
     return this.view;
   }
 
+  get currentCityColour(): CityColour {
+    return this.cityColour;
+  }
+
   /**
-   * Switches the scene to the City (one box per file, footprint/height from the plan, colour
-   * from the webview's ramp) or back to the cloud. The same InstancedMesh stays the pick
-   * target, so hover, selection, the ring, the beacon and the labels work in both views.
+   * Switches the scene to the City (one box per building, footprint/height from the plan,
+   * colour from the active channel) or back to the cloud. The same InstancedMesh stays the
+   * pick target, so hover, selection, the ring, the beacon and the labels work in both views.
    */
   setCity(model: CityModel | null): void {
     this.layoutVersion += 1;
@@ -373,65 +511,64 @@ export class GraphScene {
     }
     this.view = 'city';
     this.city = model;
-    this.disposeCityDecor();
     this.applyCityGeometry(model);
+    this.frameDefault();
+  }
+
+  /** City colour channel: `height` (default), `risk`, `language`, `layer` or `district`. */
+  setCityColour(colour: CityColour): void {
+    if (colour === this.cityColour) return;
+    this.cityColour = colour;
+    if (this.view === 'city') this.applyColors();
+  }
+
+  /** District names and rank badges, the webview's two City label toggles. */
+  setCityAnnotations(options: { names?: boolean; ranks?: boolean }): void {
+    if (options.names !== undefined) this.cityNames = options.names;
+    if (options.ranks !== undefined) this.cityRanks = options.ranks;
+    this.refreshCityLabels();
   }
 
   private applyCityGeometry(model: CityModel): void {
-    const count = this.nodes.length;
+    const count = model.buildings.length;
     this.world = new Float32Array(count * 3);
     this.radii = new Float32Array(count);
     this.citySizes = new Float32Array(count * 3);
-    let orphans = 0;
     for (let index = 0; index < count; index += 1) {
-      const rect = model.rectByIndex[index] ?? null;
-      if (!rect) {
-        const angle = orphans * 2.399963;
-        orphans += 1;
-        this.world[index * 3] = Math.cos(angle) * ORPHAN_RADIUS;
-        this.world[index * 3 + 1] = 0;
-        this.world[index * 3 + 2] = Math.sin(angle) * ORPHAN_RADIUS;
-        this.citySizes[index * 3] = 0.02;
-        this.citySizes[index * 3 + 1] = 0.02;
-        this.citySizes[index * 3 + 2] = 0.02;
-        this.radii[index] = 0.01;
-        continue;
-      }
-      const w = Math.max(rect.w * CITY_SIZE, 0.012);
-      const d = Math.max(rect.d * CITY_SIZE, 0.012);
-      const h = Math.max(rect.h * CITY_HEIGHT, CITY_MIN_H);
-      // Nested districts stack: a file's ground is its district's plate altitude.
-      const base = rect.depth * CITY_PLATE_STEP;
-      this.world[index * 3] = (rect.x + rect.w / 2 - 0.5) * CITY_SIZE;
-      this.world[index * 3 + 1] = base + h / 2;
-      this.world[index * 3 + 2] = (rect.z + rect.d / 2 - 0.5) * CITY_SIZE;
-      this.citySizes[index * 3] = w;
-      this.citySizes[index * 3 + 1] = h;
-      this.citySizes[index * 3 + 2] = d;
-      this.radii[index] = Math.max(w, d) * 0.5;
+      const building = model.buildings[index];
+      this.world[index * 3] = building.x;
+      this.world[index * 3 + 1] = building.y;
+      this.world[index * 3 + 2] = building.z;
+      this.citySizes[index * 3] = building.w;
+      this.citySizes[index * 3 + 1] = building.h;
+      this.citySizes[index * 3 + 2] = building.d;
+      this.radii[index] = Math.max(building.w, building.d) * 0.5;
     }
     this.applyColors();
     this.buildNodes();
     this.buildCityDecor(model);
+    this.buildCityOutlines(model);
+    this.buildCityLabels(model);
     this.hoverIndex = -1;
     this.selectedIndex = -1;
     this.ring.visible = false;
     if (this.edgeMesh) this.edgeMesh.visible = false;
     this.refreshStyles();
-    this.frameDefault();
   }
 
   private restoreCloud(): void {
     this.view = 'cloud';
     this.city = null;
     this.citySizes = null;
+    this.disposeCityLabels();
     this.disposeCityDecor();
+    this.disposeCityOutlines();
+    this.cityPlates = null;
+    this.cityPlateKeys = [];
+
     const count = this.nodes.length;
-    this.layoutWorld = new Float32Array(count * 3);
-    this.world = new Float32Array(count * 3);
-    if (this.lastLayout) this.applyPositions(this.lastLayout);
     this.radii = new Float32Array(count);
-    this.radii.set(this.baseRadii);
+    this.syncCloudWorld();
     this.applyNodeScale();
     this.applyColors();
     this.buildNodes();
@@ -444,7 +581,9 @@ export class GraphScene {
     this.frameDefault();
   }
 
-  /** Plinth + district plates: the ground the buildings stand on, as in the webview. */
+  // ---------------------------------------------------------------- city decor
+
+  /** Plinth, district plates and their edge callouts: the ground the buildings stand on. */
   private buildCityDecor(model: CityModel): void {
     this.disposeCityDecor();
     const group = new THREE.Group();
@@ -452,24 +591,25 @@ export class GraphScene {
       new THREE.BoxGeometry(CITY_SIZE * 1.04, CITY_PLINTH, CITY_SIZE * 1.04),
       new THREE.MeshLambertMaterial({ color: '#11161c' }),
     );
+    // Top of the plinth at y = 0; plates rest on it at CITY_GROUND (never coplanar: the
+    // shared plane was what made the floor shimmer).
     plinth.position.y = -CITY_PLINTH / 2;
     group.add(plinth);
 
-    const districts = model.plan.districts;
-    if (districts.length > 0) {
+    this.cityPlateKeys = [];
+    if (model.districts.length > 0) {
       const plates = new THREE.InstancedMesh(
         new THREE.BoxGeometry(1, 1, 1),
         new THREE.MeshLambertMaterial({ color: '#ffffff' }),
-        districts.length,
+        model.districts.length,
       );
       plates.frustumCulled = false;
       const dummy = new THREE.Object3D();
-      // Webview: district plate = layerColour × 0.34 — a dark slate, never a signal colour.
-      const plateColor = new THREE.Color('#546e7a').multiplyScalar(0.34);
-      districts.forEach((district, index) => {
+      model.districts.forEach((district, index) => {
+        this.cityPlateKeys.push(district.key);
         dummy.position.set(
           (district.x + district.w / 2 - 0.5) * CITY_SIZE,
-          district.depth * CITY_PLATE_STEP - CITY_PLATE / 2,
+          district.altitude - CITY_PLATE / 2,
           (district.z + district.d / 2 - 0.5) * CITY_SIZE,
         );
         dummy.scale.set(
@@ -479,11 +619,29 @@ export class GraphScene {
         );
         dummy.updateMatrix();
         plates.setMatrixAt(index, dummy.matrix);
-        plates.setColorAt(index, plateColor);
+        // Webview: district plate = layerColour(key) × 0.34 — a dark slate, never a signal colour.
+        plates.setColorAt(index, new THREE.Color(layerColor(district.key)).multiplyScalar(0.34));
       });
       plates.instanceMatrix.needsUpdate = true;
       if (plates.instanceColor) plates.instanceColor.needsUpdate = true;
       group.add(plates);
+      this.cityPlates = plates;
+    }
+
+    if (model.leaders.length > 0) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(model.leaders), 3));
+      const lines = new THREE.LineSegments(
+        geometry,
+        new THREE.LineBasicMaterial({
+          color: '#7d8b99',
+          transparent: true,
+          opacity: 0.55,
+          depthWrite: false,
+        }),
+      );
+      lines.renderOrder = 1;
+      group.add(lines);
     }
 
     this.rig.add(group);
@@ -503,6 +661,128 @@ export class GraphScene {
     this.cityDecor = null;
   }
 
+  /**
+   * Dark outlines around every block. Uniform facades in the same perspective merge into
+   * one mass; one geometry keeps it to a single draw call, exactly like the webview's
+   * `aura-city-edges`.
+   */
+  private buildCityOutlines(model: CityModel): void {
+    this.disposeCityOutlines();
+    const count = model.buildings.length;
+    if (count === 0 || count > CITY_OUTLINE_LIMIT) return;
+    // 12 edges × 2 vertices × 3 floats per building.
+    const positions = new Float32Array(count * 12 * 2 * 3);
+    let cursor = 0;
+    const push = (x: number, y: number, z: number): void => {
+      positions[cursor] = x;
+      positions[cursor + 1] = y;
+      positions[cursor + 2] = z;
+      cursor += 3;
+    };
+    for (const building of model.buildings) {
+      // 1.004 inflation keeps the lines off the surface (webview: no z-fighting).
+      const hw = (building.w * 1.004) / 2;
+      const hd = (building.d * 1.004) / 2;
+      const x = building.x;
+      const z = building.z;
+      const base = building.base;
+      const top = building.base + building.h;
+      const x0 = x - hw;
+      const x1 = x + hw;
+      const z0 = z - hd;
+      const z1 = z + hd;
+      // Bottom loop.
+      push(x0, base, z0); push(x1, base, z0);
+      push(x1, base, z0); push(x1, base, z1);
+      push(x1, base, z1); push(x0, base, z1);
+      push(x0, base, z1); push(x0, base, z0);
+      // Top loop.
+      push(x0, top, z0); push(x1, top, z0);
+      push(x1, top, z0); push(x1, top, z1);
+      push(x1, top, z1); push(x0, top, z1);
+      push(x0, top, z1); push(x0, top, z0);
+      // Verticals.
+      push(x0, base, z0); push(x0, top, z0);
+      push(x1, base, z0); push(x1, top, z0);
+      push(x1, base, z1); push(x1, top, z1);
+      push(x0, base, z1); push(x0, top, z1);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(positions.length), 3));
+    const lines = new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    lines.frustumCulled = false;
+    lines.renderOrder = 2;
+    this.rig.add(lines);
+    this.cityOutlines = lines;
+  }
+
+  /** District names + rank badges, in one atlas: desktop and headset see the same labels. */
+  private buildCityLabels(model: CityModel): void {
+    this.disposeCityLabels();
+    const wanted = model.districtLabels.length + model.rankLabels.length;
+    if (wanted === 0) return;
+    const layer = new WorldLabels(Math.max(16, wanted + 4));
+    layer.mesh.renderOrder = 18;
+    this.rig.add(layer.mesh);
+    this.cityLabelLayer = layer;
+    this.refreshCityLabels(model);
+  }
+
+  private refreshCityLabels(model: CityModel | null = this.city): void {
+    const layer = this.cityLabelLayer;
+    if (!layer || !model) return;
+    const entries: LabelEntry[] = [];
+    let slot = 0;
+    if (this.cityNames) {
+      for (const label of model.districtLabels) {
+        entries.push({
+          index: slot++,
+          text: label.text,
+          position: new THREE.Vector3(label.x, label.y, label.z),
+          scale: label.scale,
+          tint: CITY_NAME_TINT,
+        });
+      }
+    }
+    if (this.cityRanks) {
+      for (const label of model.rankLabels) {
+        entries.push({
+          index: slot++,
+          text: label.text,
+          position: new THREE.Vector3(label.x, label.y, label.z),
+          scale: label.scale,
+          tint: CITY_RANK_TINT,
+        });
+      }
+    }
+    layer.update(entries);
+    layer.setVisible(entries.length > 0);
+  }
+
+  private disposeCityLabels(): void {
+    this.cityLabelLayer?.dispose();
+    this.cityLabelLayer = null;
+  }
+
+  private disposeCityOutlines(): void {
+    if (!this.cityOutlines) return;
+    this.cityOutlines.removeFromParent();
+    this.cityOutlines.geometry.dispose();
+    (this.cityOutlines.material as THREE.Material).dispose();
+    this.cityOutlines = null;
+  }
+
+  // ---------------------------------------------------------------- colours
+
   get currentColorMode(): ColorMode {
     return this.colorMode;
   }
@@ -511,32 +791,65 @@ export class GraphScene {
   setColorMode(mode: ColorMode): void {
     if (mode === this.colorMode) return;
     this.colorMode = mode;
-    this.applyColors();
-    this.refreshStyles();
+    if (this.view === 'cloud') this.applyColors();
+  }
+
+  /** Channel colour of one building, before the selection layer (webview `baseColour`). */
+  private cityBaseColor(building: CityBuilding, node: NodeDTO | undefined, out: THREE.Color): void {
+    const model = this.city;
+    let colour: string;
+    switch (this.cityColour) {
+      case 'risk':
+        colour = riskColor(node?.riskBucket, node?.risk);
+        break;
+      case 'language': {
+        const known = knownLanguageColor(node?.language ?? '');
+        colour = known ?? this.cityHeightColour(building, model);
+        break;
+      }
+      case 'layer':
+        colour = layerColor(node?.layer || '(unlayered)');
+        break;
+      case 'district':
+        colour = layerColor(building.rect.district);
+        break;
+      default:
+        colour = this.cityHeightColour(building, model);
+    }
+    out.set(colour);
+    if (building.kind !== 'code') this.greyGlass(out);
+  }
+
+  private cityHeightColour(building: CityBuilding, model: CityModel | null): string {
+    if (model?.hot.has(building.id) && this.cityColour === 'height') return CITY_HOT;
+    return cityRampColor(((building.rect.h - 0.12) / 0.88) * 0.66);
+  }
+
+  /** Webview `greyedColour`: drain to a flat grey while keeping a hint of the hue. */
+  private greyGlass(color: THREE.Color): void {
+    const luma = 0.3 * color.r + 0.59 * color.g + 0.11 * color.b;
+    const grey = luma * 0.55 + 0.12;
+    color.setRGB(grey, grey, grey);
   }
 
   private applyColors(): void {
-    this.baseColors = new Float32Array(this.nodes.length * 3);
+    const count = this.activeCount();
+    this.baseColors = new Float32Array(count * 3);
     const color = new THREE.Color();
     if (this.view === 'city' && this.city) {
       const model = this.city;
-      this.nodes.forEach((_node, index) => {
-        const rect = model.rectByIndex[index] ?? null;
-        // Webview: t = ((h - 0.12) / 0.88) × 0.66 into the ramp; the top band is the only red.
-        const ramp = cityRampColor(rect ? ((rect.h - 0.12) / 0.88) * 0.66 : 0);
-        const hot = rect ? model.hot.has(rect.id) : false;
-        const kind = model.kindByIndex[index] ?? 'code';
-        color.set(kind === 'code' ? (hot ? CITY_HOT : ramp) : greyedColor(ramp));
+      for (let index = 0; index < count; index += 1) {
+        const building = model.buildings[index];
+        if (!building) continue;
+        this.cityBaseColor(building, this.nodes[building.nodeIndex], color);
         this.baseColors[index * 3] = color.r;
         this.baseColors[index * 3 + 1] = color.g;
         this.baseColors[index * 3 + 2] = color.b;
-      });
+      }
     } else {
       this.nodes.forEach((node, index) => {
         color.set(
-          this.colorMode === 'community'
-            ? communityColor(node.community)
-            : languageColor(node.language),
+          this.colorMode === 'community' ? communityColor(node.community) : languageColor(node.language),
         );
         this.baseColors[index * 3] = color.r;
         this.baseColors[index * 3 + 1] = color.g;
@@ -548,15 +861,54 @@ export class GraphScene {
     if (this.nodeMesh) this.refreshStyles();
   }
 
+  /** The colour a City building actually shows, selection layer included (webview `colourFor`). */
+  private cityDisplayColor(index: number, out: THREE.Color): void {
+    const model = this.city;
+    const building = model?.buildings[index];
+    if (!model || !building) {
+      out.setRGB(0, 0, 0);
+      return;
+    }
+    const selectedBuilding = this.selectedIndex >= 0 ? model.buildings[this.selectedIndex] : null;
+    if (selectedBuilding && index === this.selectedIndex) {
+      out.set(CITY_SELECTED);
+      return;
+    }
+    if (selectedBuilding) {
+      const nodeIndex = building.nodeIndex;
+      const selectedNode = selectedBuilding.nodeIndex;
+      const outbound = this.outNeighbours.get(selectedNode)?.has(nodeIndex) ?? false;
+      const inbound = this.inNeighbours.get(selectedNode)?.has(nodeIndex) ?? false;
+      if (outbound && inbound) out.set(CITY_REL_BETWEEN);
+      else if (outbound) out.set(CITY_REL_OUT);
+      else if (inbound) out.set(CITY_REL_IN);
+      else out.set(CITY_REL_NONE);
+      // Glass buildings are drawn greyed out, the relation colour included.
+      if (building.kind !== 'code') this.greyGlass(out);
+      return;
+    }
+    out.setRGB(
+      this.baseColors[index * 3],
+      this.baseColors[index * 3 + 1],
+      this.baseColors[index * 3 + 2],
+    );
+  }
+
+  // ---------------------------------------------------------------- links & layout
+
   setLinks(links: LinkDTO[]): void {
     this.links = links;
-    this.buildEdges();
+    this.buildAdjacency();
+    if (this.view === 'cloud') this.buildEdges();
     this.refreshStyles();
   }
 
   setLayout(layout: LayoutResponse): void {
+    this.lastLayout = layout;
+    if (this.view === 'city') return;
     this.layoutVersion += 1;
     this.applyPositions(layout);
+    this.syncCloudWorld();
     this.updateNodeMatrices();
     this.buildEdges();
     this.refreshStyles();
@@ -587,7 +939,7 @@ export class GraphScene {
     this.selectedIndex = index;
     this.refreshStyles();
     this.ring.visible = index >= 0;
-    this.handlers.onSelect(index >= 0 ? this.nodes[index] : null);
+    this.handlers.onSelect(index >= 0 ? this.nodeOf(index) : null);
     this.focusListener?.(this.hoverIndex);
   }
 
@@ -622,8 +974,6 @@ export class GraphScene {
     this.nodes.forEach((node, index) => {
       const position = layout.positions[node.id];
       if (!position) {
-        // A node missing from the layout (graph and layout not from the same revision)
-        // must not land at the rig origin: its edges would converge on an invisible point.
         const angle = orphans * 2.399963;
         orphans += 1;
         this.layoutWorld[index * 3] = Math.cos(angle) * ORPHAN_RADIUS;
@@ -637,10 +987,13 @@ export class GraphScene {
       this.layoutWorld[index * 3 + 1] = position[1] * CLOUD_HALF;
       this.layoutWorld[index * 3 + 2] = position[2] * CLOUD_HALF;
     });
+  }
 
-    // The repulsion multiplies what the layout gave, so a new layout never loses the
-    // spacing the user chose.
-    for (let index = 0; index < this.world.length; index += 1) {
+  /** Cloud positions = layout × repulsion. Never touches the City's building centres. */
+  private syncCloudWorld(): void {
+    const count = this.nodes.length;
+    if (this.world.length !== count * 3) this.world = new Float32Array(count * 3);
+    for (let index = 0; index < count * 3; index += 1) {
       this.world[index] = this.layoutWorld[index] * this.repulsion;
     }
   }
@@ -658,7 +1011,8 @@ export class GraphScene {
     const geometry =
       this.view === 'city' ? new THREE.BoxGeometry(1, 1, 1) : new THREE.IcosahedronGeometry(1, 1);
     const material = new THREE.MeshLambertMaterial({});
-    const mesh = new THREE.InstancedMesh(geometry, material, this.nodes.length);
+    const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, this.activeCount()));
+    mesh.count = this.activeCount();
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     this.nodeMesh = mesh;
@@ -673,7 +1027,8 @@ export class GraphScene {
     if (!mesh) return;
     const dummy = new THREE.Object3D();
     const citySizes = this.view === 'city' ? this.citySizes : null;
-    this.nodes.forEach((_node, index) => {
+    const count = this.activeCount();
+    for (let index = 0; index < count; index += 1) {
       dummy.position.set(
         this.world[index * 3],
         this.world[index * 3 + 1],
@@ -682,13 +1037,38 @@ export class GraphScene {
       if (citySizes) {
         dummy.scale.set(citySizes[index * 3], citySizes[index * 3 + 1], citySizes[index * 3 + 2]);
       } else {
-        dummy.scale.setScalar(this.radii[index]);
+        dummy.scale.setScalar(this.radii[index] ?? NODE_MIN);
       }
       dummy.updateMatrix();
       mesh.setMatrixAt(index, dummy.matrix);
-    });
+    }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
+  }
+
+  /** Undirected + directed adjacency from the current links (node-indexed). */
+  private buildAdjacency(): void {
+    this.neighbours = new Map();
+    this.outNeighbours = new Map();
+    this.inNeighbours = new Map();
+    const link = (map: Map<number, Set<number>>, from: number, to: number): void => {
+      let set = map.get(from);
+      if (!set) {
+        set = new Set();
+        map.set(from, set);
+      }
+      set.add(to);
+    };
+    for (const entry of this.links) {
+      const from = this.indexById.get(entry.source) ?? -1;
+      const to = this.indexById.get(entry.target) ?? -1;
+      if (from < 0 || to < 0) continue;
+      link(this.neighbours, from, to);
+      link(this.neighbours, to, from);
+      // Webview relations: an undirected link lights both directions of the pair.
+      link(this.outNeighbours, from, to);
+      link(this.inNeighbours, to, from);
+    }
   }
 
   private buildEdges(): void {
@@ -696,7 +1076,6 @@ export class GraphScene {
       this.edgeMesh.removeFromParent();
       this.edgeMesh.geometry.dispose();
     }
-    this.neighbours = new Map();
     const count = this.links.length;
     this.edgePositions = new Float32Array(count * 6);
     this.edgeColors = new Float32Array(count * 6);
@@ -706,10 +1085,6 @@ export class GraphScene {
       const from = this.indexById.get(link.source) ?? -1;
       const to = this.indexById.get(link.target) ?? -1;
       this.writeEdgePositions(edge, from, to);
-      if (from >= 0 && to >= 0) {
-        this.linkNeighbours(from, to);
-        this.linkNeighbours(to, from);
-      }
       color.set(linkColor(link.type));
       this.edgeColors[edge * 6] = color.r;
       this.edgeColors[edge * 6 + 1] = color.g;
@@ -728,15 +1103,6 @@ export class GraphScene {
     this.edgeMesh = new THREE.LineSegments(geometry, this.edgeMaterial);
     this.edgeMesh.frustumCulled = false;
     this.rig.add(this.edgeMesh);
-  }
-
-  private linkNeighbours(from: number, to: number): void {
-    let set = this.neighbours.get(from);
-    if (!set) {
-      set = new Set();
-      this.neighbours.set(from, set);
-    }
-    set.add(to);
   }
 
   private writeEdgePositions(edge: number, from: number, to: number): void {
@@ -764,10 +1130,18 @@ export class GraphScene {
     positions[edge * 6 + 5] = this.world[to * 3 + 2];
   }
 
-  /** Applies the focus layer: the focused node and its 1-hop stay lit, the rest dims. */
+  // ---------------------------------------------------------------- styles & labels
+
+  /** Applies the focus layer (cloud) or the selection layer (city), then the outlines. */
   private refreshStyles(): void {
     const mesh = this.nodeMesh;
     if (!mesh) return;
+    if (this.view === 'city' && this.city) {
+      this.refreshCityStyles(mesh);
+      this.refreshCityOutlines();
+      this.rebuildLabels();
+      return;
+    }
     const focus = this.focusIndex;
     const lit = focus >= 0 ? (this.neighbours.get(focus) ?? EMPTY_SET) : null;
     const color = new THREE.Color();
@@ -809,19 +1183,55 @@ export class GraphScene {
     this.rebuildLabels();
   }
 
+  private refreshCityStyles(mesh: THREE.InstancedMesh): void {
+    const color = new THREE.Color();
+    const count = this.activeCount();
+    for (let index = 0; index < count; index += 1) {
+      this.cityDisplayColor(index, color);
+      mesh.setColorAt(index, color);
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** Outlines follow the facades: same colour, darkened — selection recolours them too. */
+  private refreshCityOutlines(): void {
+    const outlines = this.cityOutlines;
+    if (!outlines) return;
+    const attribute = outlines.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    if (!attribute) return;
+    const array = attribute.array as Float32Array;
+    const color = new THREE.Color();
+    const count = this.activeCount();
+    const per = 24 * 3;
+    for (let index = 0; index < count; index += 1) {
+      this.cityDisplayColor(index, color);
+      color.multiplyScalar(CITY_EDGE_DARKEN);
+      const start = index * per;
+      for (let offset = 0; offset < per; offset += 3) {
+        array[start + offset] = color.r;
+        array[start + offset + 1] = color.g;
+        array[start + offset + 2] = color.b;
+      }
+    }
+    attribute.needsUpdate = true;
+  }
+
   private rebuildLabels(): void {
     // In XR the labels are the instanced atlas; keeping DOM nodes alive costs layout work.
     if (this.presenting) return;
     const wanted = new Set<number>();
+    const city = this.view === 'city';
     if (this.selectedIndex >= 0) wanted.add(this.selectedIndex);
     if (this.focusIndex >= 0) {
       wanted.add(this.focusIndex);
-      const neighbours = [...(this.neighbours.get(this.focusIndex) ?? [])].sort(
-        (a, b) => (this.nodes[b]?.fanIn ?? 0) - (this.nodes[a]?.fanIn ?? 0),
-      );
-      for (const neighbour of neighbours) {
-        if (wanted.size >= MAX_LABELS) break;
-        wanted.add(neighbour);
+      if (!city) {
+        const neighbours = [...(this.neighbours.get(this.focusIndex) ?? [])].sort(
+          (a, b) => (this.nodes[b]?.fanIn ?? 0) - (this.nodes[a]?.fanIn ?? 0),
+        );
+        for (const neighbour of neighbours) {
+          if (wanted.size >= MAX_LABELS) break;
+          wanted.add(neighbour);
+        }
       }
     }
     for (const [index, element] of this.labels) {
@@ -834,7 +1244,7 @@ export class GraphScene {
       if (this.labels.has(index)) continue;
       const element = document.createElement('div');
       element.className = 'label';
-      element.textContent = this.nodes[index]?.name ?? '';
+      element.textContent = this.nodeLabelOf(index);
       this.labelContainer.appendChild(element);
       this.labels.set(index, element);
     }
@@ -853,7 +1263,14 @@ export class GraphScene {
     );
 
     for (const [index, element] of entries) {
-      vector.set(this.world[index * 3], this.world[index * 3 + 1], this.world[index * 3 + 2]);
+      this.labelAnchor(index, vector);
+      vector.y += 0.01;
+      // In the City the anchor has to be a point, not the building centre: labelAnchor
+      // already returns the roof; add a small gap.
+      if (this.view === 'city') {
+        const building = this.city?.buildings[index];
+        if (building) vector.y = building.base + building.h + 0.012;
+      }
       vector.project(this.camera);
       if (vector.z > 1) {
         element.style.display = 'none';
@@ -883,14 +1300,29 @@ export class GraphScene {
   private labelRank(index: number): number {
     if (index === this.selectedIndex) return -1000;
     if (index === this.focusIndex) return -500;
-    return -(this.nodes[index]?.fanIn ?? 0);
+    return -(this.nodeOf(index)?.fanIn ?? 0);
   }
 
-  private pick(): number {
-    if (!this.nodeMesh || !this.pointerInside) return -1;
+  private pick(): ScenePick {
+    if (!this.nodeMesh || !this.pointerInside) return { index: -1, district: null };
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObject(this.nodeMesh, false);
-    return hits[0]?.instanceId ?? -1;
+    this.raycaster.far = Infinity;
+    let best: { distance: number; index: number; district: string | null } | null = null;
+    const nodeHit = this.raycaster.intersectObject(this.nodeMesh, false)[0];
+    if (nodeHit) {
+      best = { distance: nodeHit.distance, index: nodeHit.instanceId ?? -1, district: null };
+    }
+    if (this.view === 'city' && this.cityPlates) {
+      const plateHit = this.raycaster.intersectObject(this.cityPlates, false)[0];
+      if (plateHit && (!best || plateHit.distance < best.distance)) {
+        best = {
+          distance: plateHit.distance,
+          index: -1,
+          district: this.cityPlateKeys[plateHit.instanceId ?? -1] ?? null,
+        };
+      }
+    }
+    return best ?? { index: -1, district: null };
   }
 
   private bindEvents(canvas: HTMLCanvasElement): void {
@@ -915,7 +1347,17 @@ export class GraphScene {
       if (this.presenting) return;
       const moved = Math.hypot(event.clientX - this.downAt.x, event.clientY - this.downAt.y);
       if (moved > 4 || performance.now() - this.downAt.time > 700) return;
-      this.selectNode(this.pick());
+      const target = this.pick();
+      if (target.index >= 0) {
+        this.selectNode(target.index);
+        return;
+      }
+      if (target.district && this.city && target.district !== this.city.scope) {
+        // A plate is a door: clicking it enters that district (webview).
+        this.handlers.onCityDistrict?.(target.district);
+        return;
+      }
+      this.selectNode(-1);
     });
     window.addEventListener('resize', () => this.resize());
   }
@@ -939,10 +1381,14 @@ export class GraphScene {
 
     if (this.hoverDirty && !presenting) {
       this.hoverDirty = false;
-      const index = this.pick();
-      this.focusNode(index);
-      this.handlers.onHover(index >= 0 ? this.nodes[index] : null);
-      this.renderer.domElement.style.cursor = index >= 0 ? 'pointer' : 'default';
+      const target = this.pick();
+      this.focusNode(target.index);
+      const node = target.index >= 0 ? this.nodeOf(target.index) : null;
+      this.handlers.onHover(node);
+      const overDistrict =
+        target.district !== null && target.district !== (this.city?.scope ?? '');
+      this.renderer.domElement.style.cursor =
+        target.index >= 0 || overDistrict ? 'pointer' : 'default';
     }
 
     if (this.selectedIndex >= 0) {

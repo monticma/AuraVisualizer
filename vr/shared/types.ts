@@ -12,6 +12,14 @@ export interface NodeDTO {
   fanOut: number;
   /** Louvain community, code files only; absent for documentation and singletons. */
   community?: number;
+  /** File extension with the dot, e.g. `.ts`. */
+  extension?: string;
+  /** Architecture layer from `.aura/arch-rules.json`; absent for unlayered files. */
+  layer?: string;
+  /** 0-100 risk score, the same the webview's Risk tab and City use. */
+  risk?: number;
+  /** `low` | `medium` | `high`, the bucket the score falls in. */
+  riskBucket?: string;
 }
 
 export interface LinkDTO {
@@ -136,4 +144,21 @@ export interface SearchHit {
   id: string;
   name: string;
   language: string;
+}
+
+/** One function or method, as the function-granularity City sees it. */
+export interface FunctionSymbolDTO {
+  name: string;
+  /** `functions` or `methods` — mirrors `node.symbols` in the webview graph. */
+  group: 'functions' | 'methods';
+  line: number;
+  cognitive: number | null;
+  cyclomatic: number | null;
+  functionLines: number | null;
+}
+
+/** Per-file symbol lists, fetched lazily only when the City switches to functions. */
+export interface FunctionsResponse {
+  revision: string;
+  files: Record<string, FunctionSymbolDTO[]>;
 }

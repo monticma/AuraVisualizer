@@ -1,8 +1,14 @@
 import type { ColorMode, HotspotDTO, MetaResponse, ViewMode } from '../../../shared/types.ts';
+import type { CityColour, CityGranularity } from '../city/city-model.ts';
 import { languageColor } from '../palette.ts';
 
 export interface HudHandlers {
   onView: (view: ViewMode) => void;
+  onCityColour: (colour: CityColour) => void;
+  onCityGranularity: (granularity: CityGranularity) => void;
+  onCityNames: (on: boolean) => void;
+  onCityRanks: (on: boolean) => void;
+  onCityScope: (scope: string) => void;
   onColorMode: (mode: ColorMode) => void;
   onNodeSize: (value: number) => void;
   onRepulsion: (value: number) => void;
@@ -14,6 +20,11 @@ export interface HudHandlers {
 
 export interface HudView {
   view?: ViewMode;
+  cityColour?: CityColour;
+  cityGranularity?: CityGranularity;
+  cityNames?: boolean;
+  cityRanks?: boolean;
+  cityScope?: string;
   colorMode?: ColorMode;
   nodeSize?: number;
   repulsion?: number;
@@ -35,6 +46,16 @@ const escapeHtml = (value: string): string =>
   );
 
 const formatCount = (value: number): string => value.toLocaleString('fr-FR');
+
+/** What the active City colour channel encodes, one line (the webview's legend). */
+const CITY_LEGENDS: Record<CityColour, string> = {
+  height:
+    'Hauteur = complexité cognitive (5 paliers), empreinte = lignes. Rouge = la bande des plus hauts (5 %, 3..20). Non-code grisés.',
+  risk: 'Score de risque (90 jours) : vert faible, ambre moyen, rouge élevé ; gris = non évalué.',
+  language: 'Langage du fichier, palette de la webview.',
+  layer: "Couche d'architecture lue dans .aura/arch-rules.json (gris bleuté = hors couche).",
+  district: 'Quartier (dossier) : une teinte par quartier.',
+};
 
 export function createHud(
   root: HTMLElement,
@@ -65,10 +86,44 @@ export function createHud(
     </section>
 
     <section class="hud-section" data-view="city">
-      <div class="hud-label">City</div>
-      <div class="hud-note">Hauteur = complexité cognitive, empreinte = lignes, quartiers = dossiers. Les fichiers non-code sont grisés.</div>
-      <div class="ramp" aria-hidden="true"></div>
-      <div class="ramp-scale"><span>simple</span><span>rouge = plus hauts</span><span>complexe</span></div>
+      <div class="hud-label">Quartier</div>
+      <div class="crumbs" data-role="city-scope"></div>
+    </section>
+
+    <section class="hud-section" data-view="city">
+      <div class="hud-label">Couleur</div>
+      <select data-role="city-color" title="Canal de couleur des immeubles, comme la webview">
+        <option value="height" selected>Hauteur (complexité cognitive)</option>
+        <option value="risk">Risque</option>
+        <option value="language">Langage</option>
+        <option value="layer">Couche d'architecture</option>
+        <option value="district">Quartier</option>
+      </select>
+      <div data-role="city-ramp">
+        <div class="ramp" aria-hidden="true"></div>
+        <div class="ramp-scale"><span>simple</span><span>rouge = plus hauts</span><span>complexe</span></div>
+      </div>
+      <div class="hud-note" data-role="city-legend"></div>
+    </section>
+
+    <section class="hud-section" data-view="city">
+      <div class="hud-label">Granularité</div>
+      <select data-role="city-granularity" title="Un immeuble par fichier, ou un immeuble par fonction">
+        <option value="files" selected>Fichiers</option>
+        <option value="functions">Fonctions (un immeuble par fonction)</option>
+      </select>
+    </section>
+
+    <section class="hud-section" data-view="city">
+      <div class="hud-label">Étiquettes</div>
+      <label class="type">
+        <input type="checkbox" data-role="city-names" checked>
+        <span class="type-name">Noms des quartiers</span>
+      </label>
+      <label class="type">
+        <input type="checkbox" data-role="city-ranks" checked>
+        <span class="type-name">Badges de rang</span>
+      </label>
     </section>
 
     <section class="hud-section" data-view="cloud">
@@ -178,6 +233,55 @@ export function createHud(
     button.addEventListener('click', () => handlers.onView(button.dataset.viewMode as ViewMode));
   }
 
+  const cityColour = root.querySelector<HTMLSelectElement>('[data-role="city-color"]');
+  cityColour?.addEventListener('change', () =>
+    handlers.onCityColour(cityColour.value as CityColour),
+  );
+
+  const cityGranularity = root.querySelector<HTMLSelectElement>('[data-role="city-granularity"]');
+  cityGranularity?.addEventListener('change', () =>
+    handlers.onCityGranularity(cityGranularity.value as CityGranularity),
+  );
+
+  const cityNames = root.querySelector<HTMLInputElement>('[data-role="city-names"]');
+  cityNames?.addEventListener('change', () => handlers.onCityNames(cityNames.checked));
+
+  const cityRanks = root.querySelector<HTMLInputElement>('[data-role="city-ranks"]');
+  cityRanks?.addEventListener('change', () => handlers.onCityRanks(cityRanks.checked));
+
+  const scopeEl = root.querySelector<HTMLElement>('[data-role="city-scope"]');
+  const legendEl = root.querySelector<HTMLElement>('[data-role="city-legend"]');
+  const rampEl = root.querySelector<HTMLElement>('[data-role="city-ramp"]');
+
+  function renderScope(scope: string): void {
+    if (!scopeEl) return;
+    const segments = scope ? scope.split('/') : [];
+    const parts: string[] = [
+      `<button type="button" class="crumb${segments.length === 0 ? ' current' : ''}" data-city-scope="">Tous</button>`,
+    ];
+    let prefix = '';
+    segments.forEach((segment, index) => {
+      prefix = prefix ? `${prefix}/${segment}` : segment;
+      const last = index === segments.length - 1;
+      parts.push('<span class="crumb-sep">›</span>');
+      parts.push(
+        `<button type="button" class="crumb${last ? ' current' : ''}" data-city-scope="${escapeHtml(prefix)}" title="${escapeHtml(prefix)}">${escapeHtml(segment)}</button>`,
+      );
+    });
+    scopeEl.innerHTML = parts.join('');
+    for (const button of scopeEl.querySelectorAll<HTMLButtonElement>('[data-city-scope]')) {
+      button.addEventListener('click', () => handlers.onCityScope(button.dataset.cityScope ?? ''));
+    }
+  }
+
+  function applyLegend(colour: CityColour): void {
+    if (legendEl) legendEl.textContent = CITY_LEGENDS[colour] ?? CITY_LEGENDS.height;
+    if (rampEl) rampEl.hidden = colour !== 'height';
+  }
+
+  renderScope('');
+  applyLegend('height');
+
   const color = root.querySelector<HTMLSelectElement>('[data-role="color"]');
   color?.addEventListener('change', () => handlers.onColorMode(color.value as ColorMode));
 
@@ -233,6 +337,14 @@ export function createHud(
           button.classList.toggle('on', button.dataset.viewMode === view.view);
         }
       }
+      if (view.cityColour && cityColour) {
+        cityColour.value = view.cityColour;
+        applyLegend(view.cityColour);
+      }
+      if (view.cityGranularity && cityGranularity) cityGranularity.value = view.cityGranularity;
+      if (view.cityNames !== undefined && cityNames) cityNames.checked = view.cityNames;
+      if (view.cityRanks !== undefined && cityRanks) cityRanks.checked = view.cityRanks;
+      if (view.cityScope !== undefined) renderScope(view.cityScope);
       if (view.colorMode && color) color.value = view.colorMode;
       if (view.nodeSize !== undefined && size) size.value = String(view.nodeSize);
       if (view.repulsion !== undefined && repulsion) repulsion.value = String(view.repulsion);

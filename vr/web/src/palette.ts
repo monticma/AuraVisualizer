@@ -57,6 +57,11 @@ export function languageColor(language: string): string {
   return LANGUAGE_COLORS[language] ?? FALLBACK_LANGUAGE;
 }
 
+/** The channel colour when the language is known; `null` lets the City fall back to height. */
+export function knownLanguageColor(language: string): string | null {
+  return LANGUAGE_COLORS[language] ?? null;
+}
+
 export function linkColor(type: string): string {
   return LINK_COLORS[type] ?? FALLBACK_LINK;
 }
@@ -112,3 +117,49 @@ export function greyedColor(color: string): string {
   const grey = Math.round((luma * 0.55 + 0.12) * 255);
   return `rgb(${grey},${grey},${grey})`;
 }
+
+/** Architecture layer palette — the webview's `LAYER_COLORS`, in the same order. */
+const LAYER_COLORS = [
+  '#4fc3f7', '#ffb74d', '#81c784', '#ba68c8',
+  '#f06292', '#4db6ac', '#ffd54f', '#9575cd',
+  '#a1887f', '#90a4ae', '#7986cb', '#aed581',
+];
+
+/** Same hash as `layerColor(name)` in the webview: a name is always the same colour. */
+export function layerColor(name: string | undefined): string {
+  if (!name) return '#90a4ae';
+  if (name === 'unlayered') return '#78909c';
+  let hash = 0;
+  for (let index = 0; index < name.length; index += 1) {
+    hash = ((hash << 5) - hash + name.charCodeAt(index)) | 0;
+  }
+  return LAYER_COLORS[Math.abs(hash) % LAYER_COLORS.length];
+}
+
+/** Risk channel: bucket carries the meaning, the shade carries the magnitude (webview). */
+export function riskColor(bucket: string | undefined, score: number | undefined): string {
+  const base =
+    bucket === 'high'
+      ? '#f85149'
+      : bucket === 'medium'
+        ? '#d29922'
+        : bucket === 'low'
+          ? '#3fb950'
+          : '';
+  if (!base) return '#39424e';
+  const value = typeof score === 'number' && Number.isFinite(score) ? score : 0;
+  const k = 0.72 + 0.28 * Math.max(0, Math.min(1, value / 100));
+  const [r, g, b] = hexToRgb(base);
+  return `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`;
+}
+
+/** Selection relation colours, shared with the webview's `colourFor`. */
+export const CITY_SELECTED = '#ffffff';
+/** A dependency of the selection (selected → X). */
+export const CITY_REL_OUT = '#4fc3f7';
+/** A dependent of the selection (X → selected). */
+export const CITY_REL_IN = '#e0b53a';
+/** Both directions. */
+export const CITY_REL_BETWEEN = '#ba68c8';
+/** Anything unrelated, while a building is selected. */
+export const CITY_REL_NONE = '#39424e';

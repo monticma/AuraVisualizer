@@ -7,6 +7,7 @@ import {
   type Rect,
 } from '../scene/label-fit.ts';
 import type { GraphScene } from '../scene/graph-scene.ts';
+import type { CityColour, CityGranularity } from '../city/city-model.ts';
 import { Beacon } from './beacon.ts';
 import { DetailCard } from './detail-card.ts';
 import { EDGE_BUDGET, FrameGovernor, LABEL_BUDGET, type QualityLevel } from './frame-governor.ts';
@@ -33,6 +34,19 @@ const SPREADS = [0.6, 0.8, 1, 1.3, 1.6, 2, 2.5, 3];
 const COLOR_MODES: ColorMode[] = ['community', 'language'];
 const VIEW_MODES: ViewMode[] = ['cloud', 'city'];
 const VIEW_LABELS: Record<ViewMode, string> = { cloud: 'Nuage', city: 'City' };
+const CITY_COLOURS: CityColour[] = ['height', 'risk', 'language', 'layer', 'district'];
+const CITY_COLOUR_LABELS: Record<CityColour, string> = {
+  height: 'Hauteur',
+  risk: 'Risque',
+  language: 'Langage',
+  layer: 'Couche',
+  district: 'Quartier',
+};
+const CITY_GRANULARITIES: CityGranularity[] = ['files', 'functions'];
+const CITY_GRANULARITY_LABELS: Record<CityGranularity, string> = {
+  files: 'Fichiers',
+  functions: 'Fonctions',
+};
 const COLOR_LABELS: Record<ColorMode, string> = {
   community: 'Communautés',
   language: 'Langage',
@@ -49,6 +63,12 @@ export interface XrState {
   repulsion: number;
   /** Community (webview default) or language. */
   colorMode: ColorMode;
+  /** City-only state, mirrored from the left panel. */
+  cityColour: CityColour;
+  cityGranularity: CityGranularity;
+  cityNames: boolean;
+  cityRanks: boolean;
+  cityScope: string;
 }
 
 export interface XrHandlers {
@@ -57,6 +77,11 @@ export interface XrHandlers {
   onNodeSize: (value: number) => void;
   onRepulsion: (value: number) => void;
   onConfidence: (value: number) => void;
+  onCityColour: (colour: CityColour) => void;
+  onCityGranularity: (granularity: CityGranularity) => void;
+  onCityNames: (on: boolean) => void;
+  onCityRanks: (on: boolean) => void;
+  onCityScope: (scope: string) => void;
 }
 
 export interface XrExperience {
@@ -122,6 +147,7 @@ export function createXr(options: XrOptions): XrExperience {
       showBeacon(index);
       if (index < 0) card.hide();
     },
+    onSelectDistrict: (key) => handlers.onCityScope(key),
     onMenuActivate: (id) => activate(id),
     onGrabStart: (position) => rig.beginGrab(position),
     onGrabMove: (position) => rig.updateGrab(position),
@@ -245,10 +271,26 @@ export function createXr(options: XrOptions): XrExperience {
       { id: 'page:hotspots', label: 'Points chauds', value: '▸' },
       { id: 'recenter', label: 'Recentrer', value: '⟲' },
     ];
-    // The City is coloured by height and has its own metric: size, repulsion, colour and
-    // link confidence have nothing to act on, so the rows are simply not offered.
+    // Size, repulsion and link confidence act on the cloud only; the City has its own
+    // controls instead (colour channel, granularity, district names, rank badges).
     if (state.view === 'city') {
-      return [{ id: 'view', label: 'Vue', value: VIEW_LABELS[state.view] }, ...shared];
+      const rows: MenuItem[] = [
+        { id: 'view', label: 'Vue', value: VIEW_LABELS[state.view] },
+        { id: 'city-colour', label: 'Couleur', value: CITY_COLOUR_LABELS[state.cityColour] },
+        {
+          id: 'city-granularity',
+          label: 'Granularité',
+          value: CITY_GRANULARITY_LABELS[state.cityGranularity],
+        },
+        { id: 'city-names', label: 'Quartiers', value: state.cityNames ? 'affichés' : 'masqués' },
+        { id: 'city-ranks', label: 'Rangs', value: state.cityRanks ? 'affichés' : 'masqués' },
+      ];
+      if (state.cityScope) {
+        rows.push({ id: 'city-up', label: '◂ Quitter', value: state.cityScope });
+      }
+      rows.push({ id: 'page:hotspots', label: 'Points chauds', value: '▸' });
+      rows.push({ id: 'recenter', label: 'Recentrer', value: '⟲' });
+      return rows;
     }
     return [
       { id: 'view', label: 'Vue', value: VIEW_LABELS[state.view] },
@@ -288,6 +330,36 @@ export function createXr(options: XrOptions): XrExperience {
         needsRecenter = true;
         refreshFit();
         refreshPulse();
+        break;
+      }
+      case 'city-colour': {
+        const index = CITY_COLOURS.indexOf(state.cityColour);
+        state.cityColour = CITY_COLOURS[(index + 1) % CITY_COLOURS.length] ?? 'height';
+        handlers.onCityColour(state.cityColour);
+        break;
+      }
+      case 'city-granularity': {
+        const index = CITY_GRANULARITIES.indexOf(state.cityGranularity);
+        state.cityGranularity =
+          CITY_GRANULARITIES[(index + 1) % CITY_GRANULARITIES.length] ?? 'files';
+        handlers.onCityGranularity(state.cityGranularity);
+        break;
+      }
+      case 'city-names': {
+        state.cityNames = !state.cityNames;
+        handlers.onCityNames(state.cityNames);
+        break;
+      }
+      case 'city-ranks': {
+        state.cityRanks = !state.cityRanks;
+        handlers.onCityRanks(state.cityRanks);
+        break;
+      }
+      case 'city-up': {
+        const scope = state.cityScope;
+        const cut = scope.lastIndexOf('/');
+        state.cityScope = cut > 0 ? scope.slice(0, cut) : '';
+        handlers.onCityScope(state.cityScope);
         break;
       }
       case 'color': {
@@ -380,6 +452,7 @@ export function createXr(options: XrOptions): XrExperience {
   }
 
   function labelText(index: number): string {
+    if (scene.currentView === 'city') return scene.nodeLabelOf(index);
     return displayNames[index] ?? scene.nodeOf(index)?.name ?? '';
   }
 
@@ -402,10 +475,10 @@ export function createXr(options: XrOptions): XrExperience {
     return order;
   }
 
-  /** Centre of a node's label: just above its sphere, in rig-local metres. */
+  /** Centre of a node's label: above its sphere, or above the roof in the City. */
   function labelAnchor(index: number, out: THREE.Vector3): THREE.Vector3 {
-    scene.localPosition(index, out);
-    out.y += scene.nodeRadius(index) + LABEL_HEIGHT / 2 + 0.004;
+    scene.labelAnchor(index, out);
+    out.y += LABEL_HEIGHT / 2 + 0.004;
     return out;
   }
 
@@ -426,6 +499,16 @@ export function createXr(options: XrOptions): XrExperience {
   function refreshFit(): void {
     if (!active) return;
     const atlas = ensureBaseAtlas();
+    if (scene.currentView === 'city') {
+      // The City carries its own district names and rank badges (scene atlas); file names
+      // over every tower would be noise. Hover and selection still name a building.
+      fitIndices = [];
+      fitKey = '';
+      baseRects = [];
+      atlas.update([]);
+      atlas.setVisible(false);
+      return;
+    }
     ensureDisplayNames();
     const budget = Math.min(labelBudget(), atlas.capacity);
     const nodes = scene.nodeList();
@@ -566,7 +649,9 @@ export function createXr(options: XrOptions): XrExperience {
       beacon.hide();
       return;
     }
-    beacon.show(scene.localPosition(index, new THREE.Vector3()), scene.nodeRadius(index));
+    const anchor = new THREE.Vector3();
+    const radius = scene.beaconAnchor(index, anchor);
+    beacon.show(anchor, radius);
   }
 
   // ---------------------------------------------------------------- frame

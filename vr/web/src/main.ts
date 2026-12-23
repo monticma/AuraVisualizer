@@ -1,5 +1,6 @@
-import type { ColorMode, ViewMode } from '../../shared/types.ts';
-import { buildCityModel, type CityModel } from './city/city-model.ts';
+import type { ColorMode, FunctionSymbolDTO, ViewMode } from '../../shared/types.ts';
+import type { CityColour, CityGranularity } from './city/city-model.ts';
+import { buildCityModel } from './city/city-model.ts';
 import * as api from './data/api.ts';
 import { GraphScene, type SceneStats } from './scene/graph-scene.ts';
 import { showDetail } from './ui/detail.ts';
@@ -20,6 +21,11 @@ if (!canvas || !labelLayer || !hudRoot || !detailRoot || !diagRoot || !overlay |
 
 const state = {
   view: 'cloud' as ViewMode,
+  cityColour: 'height' as CityColour,
+  cityGranularity: 'files' as CityGranularity,
+  cityNames: true,
+  cityRanks: true,
+  cityScope: '',
   colorMode: 'community' as ColorMode,
   nodeSize: 1,
   repulsion: 1,
@@ -42,6 +48,13 @@ const REPULSION_KEY = 'auravr.repulsion';
 const COLOR_KEY = 'auravr.colorMode';
 /** The view is a taste too: reopening the headset on the City you left it on is expected. */
 const VIEW_KEY = 'auravr.view';
+const CITY_COLOUR_KEY = 'auravr.cityColour';
+const CITY_GRANULARITY_KEY = 'auravr.cityGranularity';
+const CITY_NAMES_KEY = 'auravr.cityNames';
+const CITY_RANKS_KEY = 'auravr.cityRanks';
+
+const CITY_COLOURS: readonly CityColour[] = ['height', 'risk', 'language', 'layer', 'district'];
+const CITY_GRANULARITIES: readonly CityGranularity[] = ['files', 'functions'];
 
 function readSetting(key: string, min: number, max: number): number {
   try {
@@ -87,6 +100,34 @@ function readView(): ViewMode {
 function writeView(view: ViewMode): void {
   try {
     window.localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // Private mode.
+  }
+}
+
+function readChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return allowed.includes(stored as T) ? (stored as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const stored = window.localStorage.getItem(key);
+    if (stored === '0') return false;
+    if (stored === '1') return true;
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key: string, value: string | boolean): void {
+  try {
+    window.localStorage.setItem(key, typeof value === 'boolean' ? (value ? '1' : '0') : value);
   } catch {
     // Private mode.
   }
@@ -141,6 +182,10 @@ async function boot(): Promise<void> {
   state.repulsion = readSetting(REPULSION_KEY, 0.6, 3);
   state.colorMode = readColorMode();
   state.view = readView();
+  state.cityColour = readChoice(CITY_COLOUR_KEY, CITY_COLOURS, 'height');
+  state.cityGranularity = readChoice(CITY_GRANULARITY_KEY, CITY_GRANULARITIES, 'files');
+  state.cityNames = readFlag(CITY_NAMES_KEY, true);
+  state.cityRanks = readFlag(CITY_RANKS_KEY, true);
 
   const xrState: XrState = {
     view: state.view,
@@ -149,6 +194,11 @@ async function boot(): Promise<void> {
     nodeSize: state.nodeSize,
     repulsion: state.repulsion,
     colorMode: state.colorMode,
+    cityColour: state.cityColour,
+    cityGranularity: state.cityGranularity,
+    cityNames: state.cityNames,
+    cityRanks: state.cityRanks,
+    cityScope: state.cityScope,
   };
   let xr: XrExperience | null = null;
 
@@ -162,6 +212,11 @@ async function boot(): Promise<void> {
 
   const hud = createHud(hudRoot!, meta.data, hotspots.data, {
     onView: (view) => applyView(view),
+    onCityColour: (colour) => setCityColour(colour),
+    onCityGranularity: (granularity) => setCityGranularity(granularity),
+    onCityNames: (on) => setCityNames(on),
+    onCityRanks: (on) => setCityRanks(on),
+    onCityScope: (scope) => applyScope(scope),
     onColorMode: (mode) => {
       state.colorMode = mode;
       xrState.colorMode = mode;
@@ -206,6 +261,11 @@ async function boot(): Promise<void> {
   // The stored settings are read before the panel exists, so mirror them once here.
   hud.setView({
     view: state.view,
+    cityColour: state.cityColour,
+    cityGranularity: state.cityGranularity,
+    cityNames: state.cityNames,
+    cityRanks: state.cityRanks,
+    cityScope: state.cityScope,
     colorMode: state.colorMode,
     nodeSize: state.nodeSize,
     repulsion: state.repulsion,
@@ -214,6 +274,7 @@ async function boot(): Promise<void> {
   scene = new GraphScene(canvas!, labelLayer!, {
     onHover: () => undefined,
     onStats: (stats) => renderDiag(stats),
+    onCityDistrict: (key) => applyScope(key),
     onSelect: (node) => {
       state.selected = node?.id ?? null;
       hud.setSelection(state.selected);
@@ -237,18 +298,117 @@ async function boot(): Promise<void> {
 
   detailRoot!.addEventListener('detail-close', () => scene.selectNode(-1));
 
-  // Built once, on the first switch to the City: the plan costs a treemap over every node
-  // and the node list never changes after boot (filters act on the links).
-  let cityModel: CityModel | null = null;
+  // Functions/methods per file: 15 k symbols, fetched once and only when the function
+  // granularity is first asked for.
+  let functionsByFile: Record<string, FunctionSymbolDTO[]> | null = null;
 
   function applyView(view: ViewMode): void {
     state.view = view;
     xrState.view = view;
     writeView(view);
     hud.setView({ view });
-    scene.setCity(view === 'city' ? (cityModel ??= buildCityModel(graph.data.nodes)) : null);
+    if (view === 'city') {
+      void showCity();
+    } else {
+      scene.setCity(null);
+    }
     xr?.updateState({ view });
     xr?.refresh();
+  }
+
+  async function showCity(): Promise<void> {
+    if (state.cityGranularity === 'functions' && !functionsByFile) {
+      hud.setBusy(true);
+      try {
+        const response = await api.fetchFunctions();
+        functionsByFile = response.data.files;
+        state.payloadKb += Math.round(response.bytes / 1024);
+      } catch (error) {
+        reportConnectionError(error);
+        // No symbols: stay on files rather than show an empty city.
+        state.cityGranularity = 'files';
+        xrState.cityGranularity = 'files';
+        hud.setView({ cityGranularity: 'files' });
+      } finally {
+        hud.setBusy(false);
+      }
+    }
+    if (state.view !== 'city') return;
+    scene.setCityColour(state.cityColour);
+    scene.setCityAnnotations({ names: state.cityNames, ranks: state.cityRanks });
+    const build = (scope: string) =>
+      buildCityModel(graph.data.nodes, {
+        granularity: state.cityGranularity,
+        scope,
+        functionsByFile,
+      });
+    let model = build(state.cityScope);
+    if (model.buildings.length === 0 && state.cityScope) {
+      // The scope was a district of the other granularity (a folder vs a file): come back
+      // to the whole city instead of showing an empty table.
+      state.cityScope = '';
+      xrState.cityScope = '';
+      hud.setView({ cityScope: '' });
+      xr?.updateState({ cityScope: '' });
+      model = build('');
+    }
+    scene.setCity(model);
+    // Rebuilding the plan clears the scene's selection; keep the detail panel honest by
+    // re-selecting the same file when the new plan still holds it.
+    if (state.selected) {
+      const index = scene.indexOf(state.selected);
+      scene.selectNode(index);
+    }
+    xr?.refresh();
+    console.info(
+      `[auravr] city ${model.granularity} · ${model.buildings.length} immeubles · ${model.districts.length} quartiers · ${model.scope || 'tous'}`,
+    );
+  }
+
+  function setCityColour(colour: CityColour): void {
+    state.cityColour = colour;
+    xrState.cityColour = colour;
+    writeStored(CITY_COLOUR_KEY, colour);
+    hud.setView({ cityColour: colour });
+    scene.setCityColour(colour);
+    xr?.updateState({ cityColour: colour });
+  }
+
+  function setCityGranularity(granularity: CityGranularity): void {
+    state.cityGranularity = granularity;
+    xrState.cityGranularity = granularity;
+    writeStored(CITY_GRANULARITY_KEY, granularity);
+    hud.setView({ cityGranularity: granularity });
+    xr?.updateState({ cityGranularity: granularity });
+    if (state.view === 'city') void showCity();
+  }
+
+  function setCityNames(on: boolean): void {
+    state.cityNames = on;
+    xrState.cityNames = on;
+    writeStored(CITY_NAMES_KEY, on);
+    hud.setView({ cityNames: on });
+    scene.setCityAnnotations({ names: on });
+    xr?.updateState({ cityNames: on });
+  }
+
+  function setCityRanks(on: boolean): void {
+    state.cityRanks = on;
+    xrState.cityRanks = on;
+    writeStored(CITY_RANKS_KEY, on);
+    hud.setView({ cityRanks: on });
+    scene.setCityAnnotations({ ranks: on });
+    xr?.updateState({ cityRanks: on });
+  }
+
+  function applyScope(scope: string): void {
+    const next = scope || '';
+    if (next === state.cityScope) return;
+    state.cityScope = next;
+    xrState.cityScope = next;
+    hud.setView({ cityScope: next });
+    xr?.updateState({ cityScope: next });
+    if (state.view === 'city') void showCity();
   }
 
   async function refreshGraph(): Promise<void> {
@@ -301,6 +461,11 @@ async function boot(): Promise<void> {
     state: xrState,
     handlers: {
       onView: (view) => applyView(view),
+      onCityColour: (colour) => setCityColour(colour),
+      onCityGranularity: (granularity) => setCityGranularity(granularity),
+      onCityNames: (on) => setCityNames(on),
+      onCityRanks: (on) => setCityRanks(on),
+      onCityScope: (scope) => applyScope(scope),
       onColorMode: (mode) => {
         state.colorMode = mode;
         xrState.colorMode = mode;

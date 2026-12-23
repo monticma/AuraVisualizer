@@ -77,6 +77,10 @@ export interface LabelEntry {
   text: string;
   /** Rig-local centre of the label quad, in metres. */
   position: THREE.Vector3;
+  /** Quad scale relative to a node label (district names 1.6, rank badges 1.25). */
+  scale?: number;
+  /** Ink colour; defaults to the layer's white. Rank badges are amber. */
+  tint?: string;
 }
 
 export class WorldLabels {
@@ -167,7 +171,9 @@ export class WorldLabels {
    */
   update(entries: LabelEntry[]): void {
     const shown = entries.slice(0, this.capacity);
-    const signature = shown.map((entry) => `${entry.index}:${entry.text}`).join('|');
+    const signature = shown
+      .map((entry) => `${entry.index}:${entry.text}:${entry.scale ?? 1}:${entry.tint ?? ''}`)
+      .join('|');
     this.entries = shown;
     if (signature === this.rendered) return;
     this.rendered = signature;
@@ -214,11 +220,12 @@ export class WorldLabels {
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.fillStyle = INK;
+      ctx.fillStyle = entry.tint ?? INK;
       ctx.fillText(text, cellX + TEXT_PADDING, cellY + CELL_H / 2 + 1);
 
-      const quadWidth = width * METRES_PER_PX;
-      const quadHeight = CELL_H * METRES_PER_PX;
+      const quadScale = entry.scale ?? 1;
+      const quadWidth = width * METRES_PER_PX * quadScale;
+      const quadHeight = CELL_H * METRES_PER_PX * quadScale;
       this.dummy.position.copy(entry.position);
       this.dummy.scale.set(quadWidth, quadHeight, 1);
       this.dummy.updateMatrix();

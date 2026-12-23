@@ -83,6 +83,11 @@ export function createApi(db: SnapshotDb): Router {
     res.json(await getLayout(db, { revision: db.revision() }));
   });
 
+  /** Per-file functions/methods, fetched only when the City switches to functions. */
+  router.get('/functions', (_req, res) => {
+    res.json(db.functions());
+  });
+
   router.get('/file', (req, res) => {
     const id = asString(req.query.id);
     if (!id) {
