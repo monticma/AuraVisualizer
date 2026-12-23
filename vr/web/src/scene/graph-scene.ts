@@ -938,7 +938,9 @@ export class GraphScene {
   selectNode(index: number): void {
     this.selectedIndex = index;
     this.refreshStyles();
-    this.ring.visible = index >= 0;
+    // The City turns the selected building white and recolours its relations: a ring on
+    // the plate would only repeat what the facade already says.
+    this.ring.visible = index >= 0 && this.view !== 'city';
     this.handlers.onSelect(index >= 0 ? this.nodeOf(index) : null);
     this.focusListener?.(this.hoverIndex);
   }
@@ -1393,17 +1395,7 @@ export class GraphScene {
 
     if (this.selectedIndex >= 0) {
       const index = this.selectedIndex;
-      if (this.view === 'city' && this.citySizes) {
-        // City: a flat ring on the plate around the tower's base — billboarding a ring
-        // around a 40 cm box buries it in the façade.
-        this.ring.position.set(
-          this.world[index * 3],
-          this.world[index * 3 + 1] - this.citySizes[index * 3 + 1] / 2 + 0.003,
-          this.world[index * 3 + 2],
-        );
-        this.ring.rotation.set(-Math.PI / 2, 0, 0);
-        this.ring.scale.setScalar(this.radii[index] * 2.1);
-      } else {
+      if (this.view !== 'city') {
         this.ring.position.set(
           this.world[index * 3],
           this.world[index * 3 + 1],

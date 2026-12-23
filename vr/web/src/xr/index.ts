@@ -645,7 +645,9 @@ export function createXr(options: XrOptions): XrExperience {
   }
 
   function showBeacon(index: number): void {
-    if (index < 0) {
+    // In the City the selected building is white and its relations take the other colours:
+    // the pulsing ring on the plate would just sit under a facade that already answers.
+    if (index < 0 || scene.currentView === 'city') {
       beacon.hide();
       return;
     }
