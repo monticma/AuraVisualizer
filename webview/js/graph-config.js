@@ -46,7 +46,9 @@ var LINK_COLORS = {
     'extends':        '#f06292cc',
     'implements':     '#ba68c8aa',
     'source':         '#81c78488',
-    'doc-reference':  '#b0bec566'
+    // Whiter and more opaque than the other link types: doc links are long and thin, and
+    // #b0bec566 at the shared 0.4 link opacity blended to 16 % — all but invisible.
+    'doc-reference':  '#e6edf1cc'
 };
 
 var LANGUAGE_ICONS = {
